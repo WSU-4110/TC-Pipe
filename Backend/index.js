@@ -397,6 +397,14 @@ app.post('/settings', authenticateToken, async (req, res) => {
 // POST /assistant answers help questions (needs the login token like the other routes)
 app.use('/assistant', createAssistant({ authenticateToken }).router);
 
+// Serve React frontend
+app.use(express.static(path.join(__dirname, '../frontend/dist')));
+
+// Catch-all for React Router
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, '../frontend/dist', 'index.html'));
+});
+
 // ===== Start the server ===== ///
 app.listen(PORT, () => { 
     console.log(`Server is running on port ${PORT}`);
