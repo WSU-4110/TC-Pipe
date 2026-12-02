@@ -2,6 +2,10 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import "./styleSheets/theme.css"
 import "./styleSheets/loginStyle.css"
+import { RegistrationValidator } from './scripts/registrationValidator.js'
+
+// One validator for the page. It holds no data, so it can be shared.
+const validator = new RegistrationValidator();
 
 function Registration(){
     // ======================== ATTRIBUTES ========================= //
@@ -27,13 +31,24 @@ function Registration(){
     const handleSubmit = async (event) => {
         event.preventDefault();
         setMessage('');
+
+        // check the form here first, using the same rules as the backend (scripts/registrationValidator.js)
+        const form = { username, password, email, firstname, lastname,
+                       phoneNumber, linkedIn, brokerageORcompany, titleORrole };
+        const problem = validator.validate(form);
+        if (problem) {
+            setMessage(problem);
+            setMessageClass('error');
+            return;
+        }
+
         setLoading(true);
         try {
             const response = await fetch(`${API_URL}/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password, email, firstname, lastname,
-                                    phoneNumber, linkedIn, brokerageORcompany, titleORrole })
+                // trimmed, and blank optional fields sent as null
+                body: JSON.stringify(validator.buildPayload(form))
             });
 
             const data = await response.json();
