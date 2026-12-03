@@ -13,7 +13,7 @@ describe('RegistrationValidator', () => {
         firstname: 'Levon',
         lastname: 'Trachsel',
         username: 'levon_t',
-        email: 'levon@example.com',
+        email: 'levonexample.com',
         password: 'Secure@123',
         phoneNumber: '',
         linkedIn: '',
