@@ -6,8 +6,8 @@ import Assistant from "./components/Assistant.jsx";
 import "./styleSheets/style.css";
 import "./styleSheets/theme.css";
 import "./styleSheets/dashboard.css";
-import CalenderView from "./components/CalenderView.jsx";
-import "./styleSheets/calender.css";
+import CalendarView from "./components/CalendarView.jsx";
+import "./styleSheets/calendar.css";
 import { loadData } from "./scripts/app.js";
 import {
     SOON_DAYS, UPCOMING_WINDOW, DEALS_PAGE_SIZE, ATTENTION_PAGE_SIZE, DEADLINES_PAGE_SIZE,
