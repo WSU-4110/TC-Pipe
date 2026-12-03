@@ -6,6 +6,8 @@ import Assistant from "./components/Assistant.jsx";
 import "./styleSheets/style.css";
 import "./styleSheets/theme.css";
 import "./styleSheets/dashboard.css";
+import CalenderView from "./components/CalenderView.jsx";
+import "./styleSheets/calender.css";
 import { loadData } from "./scripts/app.js";
 import {
     SOON_DAYS, UPCOMING_WINDOW, DEALS_PAGE_SIZE, ATTENTION_PAGE_SIZE, DEADLINES_PAGE_SIZE,
@@ -298,6 +300,9 @@ function Dashboard() {
                         </div>
                     </div>
                 </section>
+
+                {/* Calendar */}
+                {status === 'ok' && <CalendarView deadlines={deadlines} />}
 
                 {/* Needs Attention + Upcoming Deadlines */}
                 <div className="two-col">

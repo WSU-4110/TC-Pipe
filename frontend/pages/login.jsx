@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import "./styleSheets/theme.css"
 import "./styleSheets/loginStyle.css"
+import logoSrc from '../src/assets/logo.png'
 
 function Login() {
     const navigate = useNavigate();
@@ -48,7 +49,7 @@ function Login() {
         <div className="tc-dark auth-page">
             <title>TC Pipeline | Log In</title>
             <div className="auth-card">
-                <div className="auth-brand">TC<span>Pipeline</span></div>
+                <div className="auth-brand"><img src={logoSrc} alt="TC-Pipe" className="auth-logo" /></div>
                 <h1>Welcome back</h1>
                 <p className="auth-sub">Sign in to see your pipeline.</p>
 

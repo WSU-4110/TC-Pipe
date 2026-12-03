@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import "./styleSheets/theme.css"
 import "./styleSheets/loginStyle.css"
+import logoSrc from '../src/assets/logo.png'
 
 function Registration(){
     // ======================== ATTRIBUTES ========================= //
@@ -59,7 +60,7 @@ function Registration(){
         <div className="tc-dark auth-page">
             <title>TC Pipeline | Create Account</title>
             <div className="auth-card wide">
-                <div className="auth-brand">TC<span>Pipeline</span></div>
+                <div className="auth-brand"><img src={logoSrc} alt="TC-Pipe" className="auth-logo" /></div>
                 <h1>Create your account</h1>
                 <p className="auth-sub">Track every deal from contract to close.</p>
 
