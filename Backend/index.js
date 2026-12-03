@@ -8,6 +8,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const { nanoid, customAlphabet } = require('nanoid');
 const createAssistant = require('./assistant');
+const createBugReports = require('./bugReports');
 dotenv.config();
 
 const app = express();
@@ -109,6 +110,11 @@ const createDatabaseIfNotExists = () => {
     );
 };
 createDatabaseIfNotExists();
+
+// Bug reports: saves them in MySQL and emails the team (Backend/bugReports.js)
+const bugReports = createBugReports({ db });
+app.use(bugReports.serverErrorMiddleware); // every 5xx answer becomes an automatic report
+bugReports.init();
 
 console.log({ PORT, HOST, USER, PORT, API_PORT, hasJWT: !!process.env.JWT_SECRET });
 // ===== USER REGISTRATION / USER LOGIN ===== ///
@@ -397,6 +403,16 @@ app.post('/settings', authenticateToken, async (req, res) => {
 // POST /assistant answers help questions (needs the login token like the other routes)
 app.use('/assistant', createAssistant({ authenticateToken }).router);
 
+// ===== Bug reports ===== ///
+// POST /bug-reports sends a report (login optional), GET /bug-reports lists them (admin key).
+// Must come before the catch-all below, or GET /bug-reports would return the React page.
+app.use('/bug-reports', bugReports.router);
+process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled rejection:', reason);
+    bugReports.record({ source: 'auto-server', category: 'other', description: '', email: '', userAgent: '', context: '', stack: String(reason && reason.stack || '').slice(0, 4000),
+        errorName: 'UnhandledRejection', errorMessage: String(reason && reason.message || reason).slice(0, 500), pageURL: 'server' }).catch(() => {});
+});
+
 // Serve React frontend
 app.use(express.static(path.join(__dirname, 'frontend/dist')));
 
@@ -404,6 +420,8 @@ app.use(express.static(path.join(__dirname, 'frontend/dist')));
 app.get(/.*/, (req, res) => {
   res.sendFile(path.join(__dirname, 'frontend/dist', 'index.html'));
 });
+
+app.use(bugReports.errorHandler); // must stay after all routes
 
 // ===== Start the server ===== ///
 app.listen(PORT, () => { 
