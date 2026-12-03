@@ -302,7 +302,7 @@ function Dashboard() {
                 </section>
 
                 {/* Calendar */}
-                {status === 'ok' && <CalendarView deadlines={deadlines} />}
+                {status === 'ok' && <CalendarView deadlines={deadlines} deals={deals} />}
 
                 {/* Needs Attention + Upcoming Deadlines */}
                 <div className="two-col">

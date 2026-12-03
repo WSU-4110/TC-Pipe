@@ -50,26 +50,45 @@ const TYPE_COLORS = {
 //   - The 'T12:00:00' trick: if `date` is a bare string like '2024-01-15', calling
 //     new Date('2024-01-15') gives midnight UTC — which in US Eastern time is
 //     the previous day. Appending noon local time avoids that off-by-one shift.
-function deadlinesToEvents(deadlines) {
-    return deadlines.map(d => {
+function deadlinesToEvents(deadlines, deals) {
+    const events = deadlines.map(d => {
         const date = d.date instanceof Date
             ? d.date
             : new Date(String(d.date) + 'T12:00:00');
-
         return {
             title: `${d.type}: ${d.deal.address || d.deal.id}`,
             start: date,
             end: date,
             allDay: true,
-            type: d.type,  // kept for color lookup below
-            deal: d.deal,  // kept so we can show deal info on click later
-            done: d.done,  // dims the event if the milestone is already checked off
+            type: d.type,
+            deal: d.deal,
+            done: d.done,
         };
     });
+
+    // Add closing dates from deals (these aren't in the deadlines array)
+    deals.forEach(deal => {
+        if (deal.closeDate) {
+            const date = deal.closeDate instanceof Date
+                ? deal.closeDate
+                : new Date(String(deal.closeDate) + 'T12:00:00');
+            events.push({
+                title: `Closing: ${deal.address || deal.id}`,
+                start: date,
+                end: date,
+                allDay: true,
+                type: 'Closing',
+                deal,
+                done: false,
+            });
+        }
+    });
+
+    return events;
 }
 
 // ─── COMPONENT ─────────────────────────────────────────────────────────────
-export default function CalendarView({ deadlines }) {
+export default function CalendarView({ deals, deadlines }) {
     // `view` controls which layout RBC is in: 'month' | 'week' | 'day'
     // `date` is the "currently visible" date — RBC uses it to know which
     //  month/week/day to render. When the user clicks Next/Prev, onNavigate fires
@@ -80,7 +99,7 @@ export default function CalendarView({ deadlines }) {
     // useMemo: only re-run deadlinesToEvents() when the deadlines array changes,
     // not on every view/date state change. Without this, every click would
     // redundantly re-transform the entire dataset.
-    const events = useMemo(() => deadlinesToEvents(deadlines), [deadlines]);
+    const events = useMemo(() => deadlinesToEvents(deadlines, deals), [deadlines, deals]);
 
     // eventPropGetter: RBC calls this once per visible event to get extra styling.
     // We return a { style } object. This is how we color each event differently
