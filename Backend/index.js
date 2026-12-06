@@ -6,6 +6,9 @@ const mysql = require('mysql2');
 const dotenv = require('dotenv');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
+const QRCode = require('qrcode');
 const { nanoid, customAlphabet } = require('nanoid');
 const createAssistant = require('./assistant');
 const createBugReports = require('./bugReports');
@@ -28,6 +31,18 @@ const HOST = process.env.DB_HOST;
 const USER = process.env.DB_USER;
 const PASSWORD = process.env.DB_PASSWORD;
 const DATABASE = process.env.DB_NAME || process.env.DB_DATABASE;
+const smtpPort = Number(process.env.SMTP_PORT || 587);
+const smtpFrom = process.env.SMTP_FROM || process.env.BUG_REPORT_FROM || process.env.SMTP_USER;
+const emailTransport = process.env.SMTP_HOST && smtpFrom && Number.isInteger(smtpPort) && smtpPort > 0
+    ? nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: smtpPort,
+        secure: process.env.SMTP_SECURE === 'true' || (!process.env.SMTP_SECURE && smtpPort === 465),
+        auth: process.env.SMTP_USER
+            ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+            : undefined,
+    })
+    : null;
 
 
 // ===== CONFIGURATION ===== ///
@@ -53,7 +68,35 @@ const createDatabaseIfNotExists = () => {
         phoneNumber VARCHAR(255) default NULL,
         brokerageORcompany VARCHAR(255) default NULL,
         titleORrole VARCHAR(255) default NULL
-        )`, (err) => {(err) ? console.error('Error creating users table:', err) : console.log('Users table created or already exists.')}
+        )`, (err) => {
+            if (err) {
+                console.error('Error creating users table:', err);
+                return;
+            }
+            console.log('Users table created or already exists.');
+            db.query(`CREATE TABLE IF NOT EXISTS user_two_factor (
+                userID INT PRIMARY KEY,
+                secret VARCHAR(255) NULL,
+                enabled TINYINT(1) NOT NULL DEFAULT 0,
+                recoveryCodes TEXT NOT NULL,
+                lastUsedStep BIGINT DEFAULT NULL,
+                authVersion INT NOT NULL DEFAULT 0,
+                failedAttempts INT NOT NULL DEFAULT 0,
+                lockedUntil DATETIME DEFAULT NULL,
+                FOREIGN KEY (userID) REFERENCES users(privateID) ON DELETE CASCADE
+            )`, (twoFactorErr) => {
+                if (twoFactorErr) console.error('Error creating two-factor table:', twoFactorErr);
+            });
+            db.query(`CREATE TABLE IF NOT EXISTS email_two_factor_challenges (
+                userID INT PRIMARY KEY,
+                codeHash CHAR(64) NOT NULL,
+                expiresAt DATETIME NOT NULL,
+                sentAt DATETIME NOT NULL,
+                FOREIGN KEY (userID) REFERENCES users(privateID) ON DELETE CASCADE
+            )`, (emailChallengeErr) => {
+                if (emailChallengeErr) console.error('Error creating email two-factor challenges table:', emailChallengeErr);
+            });
+        }
     );
 
     db.query(`CREATE TABLE IF NOT EXISTS transactions (
@@ -219,11 +262,299 @@ app.post('/login', async (req, res) => {
 
         // 4. correct: forget the earlier mistakes
         loginGuard.recordSuccess(username).catch(err => console.error('Login guard reset failed:', err.message));
+        const [twoFactor] = await db.promise().query(
+            'SELECT enabled FROM user_two_factor WHERE userID = ? AND enabled = 1',
+            [rows[0].privateID]
+        );
+        if (twoFactor.length) {
+            return res.json({
+                requiresTwoFactor: true,
+                emailCodeAvailable: !!emailTransport,
+                challengeToken: jwt.sign(
+                    { userID: rows[0].privateID, twoFactorChallenge: true },
+                    process.env.JWT_SECRET,
+                    { expiresIn: '5m' }
+                ),
+            });
+        }
         const token = jwt.sign({ userID: rows[0].privateID }, process.env.JWT_SECRET, { expiresIn: '24h' });
         res.json({ token });
     } catch (err) {
         console.error('Error logging in:', err);
         res.status(500).json({ error: 'Internal server error, (login)' });
+    }
+});
+
+const encryptTotpSecret = (secret) => {
+    const key = crypto.createHash('sha256').update(`${process.env.JWT_SECRET}:tcp-totp`).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+    return [iv, cipher.getAuthTag(), encrypted].map(part => part.toString('base64')).join('.');
+};
+
+const decryptTotpSecret = (value) => {
+    const [iv, tag, encrypted] = value.split('.').map(part => Buffer.from(part, 'base64'));
+    const key = crypto.createHash('sha256').update(`${process.env.JWT_SECRET}:tcp-totp`).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+};
+
+const verifyTotp = async (secret, code) => {
+    if (typeof code !== 'string' || !/^\d{6}$/.test(code)) return null;
+    const { verify: verifyOtp } = require('otplib');
+    const result = await verifyOtp({ secret, token: code, epochTolerance: 30 });
+    return result.valid ? result.timeStep : null;
+};
+
+const hashRecoveryCode = (code) => crypto.createHmac('sha256', process.env.JWT_SECRET)
+    .update(code.replace(/-/g, '').toUpperCase())
+    .digest('hex');
+const hashEmailCode = (code) => crypto.createHmac('sha256', process.env.JWT_SECRET)
+    .update(`tcp-email-2fa:${code}`)
+    .digest('hex');
+
+const issueTwoFactorToken = (userID, authVersion) => jwt.sign(
+    {
+        userID,
+        twoFactorVerified: true,
+        twoFactorVersion: Number(authVersion),
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: '24h' }
+);
+
+const getTwoFactorChallenge = (challengeToken) => {
+    const challenge = jwt.verify(challengeToken, process.env.JWT_SECRET);
+    if (!challenge.twoFactorChallenge || !challenge.userID) {
+        throw new Error('Invalid sign-in challenge');
+    }
+    return challenge;
+};
+
+const matchesHash = (left, right) => {
+    const a = Buffer.from(left, 'hex');
+    const b = Buffer.from(right, 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+const recoveryCodesFromRow = value => Array.isArray(value) ? value : JSON.parse(value || '[]');
+
+const consumeRecoveryCode = async (userID, code) => {
+    const normalized = typeof code === 'string' ? code.replace(/-/g, '').toUpperCase() : '';
+    if (!/^[A-F0-9]{20}$/.test(normalized)) return false;
+    const [rows] = await db.promise().query(
+        'SELECT recoveryCodes FROM user_two_factor WHERE userID = ? AND enabled = 1',
+        [userID]
+    );
+    if (!rows.length) return false;
+
+    const stored = rows[0].recoveryCodes;
+    const codes = recoveryCodesFromRow(stored);
+    const index = codes.findIndex(hash => matchesHash(hashRecoveryCode(normalized), hash));
+    if (index < 0) return false;
+    codes.splice(index, 1);
+    const [result] = await db.promise().query(
+        'UPDATE user_two_factor SET recoveryCodes = ? WHERE userID = ? AND recoveryCodes = ? AND enabled = 1',
+        [JSON.stringify(codes), userID, typeof stored === 'string' ? stored : JSON.stringify(stored)]
+    );
+    return result.affectedRows === 1;
+};
+
+const isTwoFactorLocked = async (userID) => {
+    await db.promise().query(
+        `UPDATE user_two_factor SET failedAttempts = 0, lockedUntil = NULL
+         WHERE userID = ? AND lockedUntil <= UTC_TIMESTAMP()`,
+        [userID]
+    );
+    const [rows] = await db.promise().query(
+        'SELECT lockedUntil > UTC_TIMESTAMP() AS locked FROM user_two_factor WHERE userID = ?',
+        [userID]
+    );
+    return !!(rows.length && rows[0].locked);
+};
+
+const recordTwoFactorFailure = async (userID) => {
+    await db.promise().query(
+        `UPDATE user_two_factor
+         SET lockedUntil = IF(failedAttempts >= 4, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), lockedUntil),
+             failedAttempts = failedAttempts + 1
+         WHERE userID = ?`,
+        [userID]
+    );
+    const [rows] = await db.promise().query(
+        'SELECT failedAttempts FROM user_two_factor WHERE userID = ?',
+        [userID]
+    );
+    return rows.length && Number(rows[0].failedAttempts) >= 5;
+};
+
+app.post('/login/verify-two-factor', async (req, res) => {
+    const { challengeToken, code } = req.body || {};
+    if (!challengeToken || typeof code !== 'string') {
+        return res.status(400).json({ error: 'Challenge token and code are required' });
+    }
+
+    try {
+        const challenge = getTwoFactorChallenge(challengeToken);
+        if (await isTwoFactorLocked(challenge.userID)) {
+            return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+        }
+
+        const [rows] = await db.promise().query(
+            'SELECT secret, lastUsedStep, authVersion FROM user_two_factor WHERE userID = ? AND enabled = 1',
+            [challenge.userID]
+        );
+        if (!rows.length) return res.status(401).json({ error: 'Two-factor authentication is not enabled' });
+
+        const step = await verifyTotp(decryptTotpSecret(rows[0].secret), code);
+        let accepted = false;
+        if (step !== null) {
+            const [updated] = await db.promise().query(
+                `UPDATE user_two_factor SET lastUsedStep = ?
+                 WHERE userID = ? AND enabled = 1 AND (lastUsedStep IS NULL OR lastUsedStep < ?)`,
+                [step, challenge.userID, step]
+            );
+            accepted = updated.affectedRows === 1;
+        }
+        if (!accepted) accepted = await consumeRecoveryCode(challenge.userID, code);
+        if (!accepted) {
+            const locked = await recordTwoFactorFailure(challenge.userID);
+            return res.status(locked ? 429 : 401).json({ error: 'Invalid verification code' });
+        }
+
+        await db.promise().query(
+            'UPDATE user_two_factor SET failedAttempts = 0, lockedUntil = NULL WHERE userID = ?',
+            [challenge.userID]
+        );
+        res.json({ token: issueTwoFactorToken(challenge.userID, rows[0].authVersion) });
+    } catch (err) {
+        if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
+            return res.status(401).json({ error: 'Sign-in challenge expired. Please sign in again.' });
+        }
+        if (err.message === 'Invalid sign-in challenge') {
+            return res.status(401).json({ error: err.message });
+        }
+        console.error('Error verifying two-factor code:', err);
+        res.status(500).json({ error: 'Could not verify the code' });
+    }
+});
+
+app.post('/login/send-email-code', async (req, res) => {
+    const { challengeToken } = req.body || {};
+    if (!challengeToken) return res.status(400).json({ error: 'Sign-in challenge is required' });
+    if (!emailTransport) {
+        return res.status(503).json({ error: 'Email verification is not configured. Use your authenticator code.' });
+    }
+
+    try {
+        const challenge = getTwoFactorChallenge(challengeToken);
+        if (await isTwoFactorLocked(challenge.userID)) {
+            return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+        }
+        const [users] = await db.promise().query(
+            `SELECT u.email, t.enabled
+             FROM users u JOIN user_two_factor t ON t.userID = u.privateID
+             WHERE u.privateID = ?`,
+            [challenge.userID]
+        );
+        if (!users.length || !users[0].enabled) {
+            return res.status(401).json({ error: 'Two-factor authentication is not enabled' });
+        }
+        const [existing] = await db.promise().query(
+            `SELECT TIMESTAMPDIFF(SECOND, sentAt, UTC_TIMESTAMP()) AS secondsSinceSent
+             FROM email_two_factor_challenges WHERE userID = ?`,
+            [challenge.userID]
+        );
+        if (existing.length && Number(existing[0].secondsSinceSent) < 60) {
+            return res.status(429).json({ error: 'Please wait before requesting another email code.' });
+        }
+
+        const code = crypto.randomInt(0, 1000000).toString().padStart(6, '0');
+        const codeHash = hashEmailCode(code);
+        await db.promise().query(
+            `INSERT INTO email_two_factor_challenges (userID, codeHash, expiresAt, sentAt)
+             VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 10 MINUTE), UTC_TIMESTAMP())
+             ON DUPLICATE KEY UPDATE codeHash = VALUES(codeHash),
+                 expiresAt = VALUES(expiresAt), sentAt = VALUES(sentAt)`,
+            [challenge.userID, codeHash]
+        );
+
+        try {
+            await emailTransport.sendMail({
+                from: smtpFrom,
+                to: users[0].email,
+                subject: 'Your TC Pipeline sign-in code',
+                text: `Your TC Pipeline verification code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
+            });
+        } catch (mailErr) {
+            await db.promise().query(
+                'DELETE FROM email_two_factor_challenges WHERE userID = ? AND codeHash = ?',
+                [challenge.userID, codeHash]
+            );
+            throw mailErr;
+        }
+
+        res.json({ message: 'A verification code has been sent to your email.' });
+    } catch (err) {
+        if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
+            return res.status(401).json({ error: 'Sign-in challenge expired. Please sign in again.' });
+        }
+        if (err.message === 'Invalid sign-in challenge') {
+            return res.status(401).json({ error: err.message });
+        }
+        console.error('Error sending email two-factor code:', err);
+        res.status(502).json({ error: 'Could not send the verification email. Try again or use your authenticator code.' });
+    }
+});
+
+app.post('/login/verify-email-code', async (req, res) => {
+    const { challengeToken, code } = req.body || {};
+    if (!challengeToken || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ error: 'Sign-in challenge and six-digit code are required' });
+    }
+
+    try {
+        const challenge = getTwoFactorChallenge(challengeToken);
+        if (await isTwoFactorLocked(challenge.userID)) {
+            return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+        }
+        const [rows] = await db.promise().query(
+            `SELECT t.authVersion, c.codeHash
+             FROM user_two_factor t
+             JOIN email_two_factor_challenges c ON c.userID = t.userID
+             WHERE t.userID = ? AND t.enabled = 1 AND c.expiresAt > UTC_TIMESTAMP()`,
+            [challenge.userID]
+        );
+        let accepted = false;
+        if (rows.length && matchesHash(hashEmailCode(code), rows[0].codeHash)) {
+            const [consumed] = await db.promise().query(
+                `DELETE FROM email_two_factor_challenges
+                 WHERE userID = ? AND codeHash = ? AND expiresAt > UTC_TIMESTAMP()`,
+                [challenge.userID, rows[0].codeHash]
+            );
+            accepted = consumed.affectedRows === 1;
+        }
+        if (!accepted) {
+            const locked = await recordTwoFactorFailure(challenge.userID);
+            return res.status(locked ? 429 : 401).json({ error: 'Invalid or expired verification code' });
+        }
+
+        await db.promise().query(
+            'UPDATE user_two_factor SET failedAttempts = 0, lockedUntil = NULL WHERE userID = ?',
+            [challenge.userID]
+        );
+        res.json({ token: issueTwoFactorToken(challenge.userID, rows[0].authVersion) });
+    } catch (err) {
+        if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
+            return res.status(401).json({ error: 'Sign-in challenge expired. Please sign in again.' });
+        }
+        if (err.message === 'Invalid sign-in challenge') {
+            return res.status(401).json({ error: err.message });
+        }
+        console.error('Error verifying email two-factor code:', err);
+        res.status(500).json({ error: 'Could not verify the email code' });
     }
 });
 
@@ -236,14 +567,153 @@ const authenticateToken = (req, res, next) => {
         return res.status(401).json({ error: 'Access token required' });
     }
 
-    jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
+    jwt.verify(token, process.env.JWT_SECRET, async (err, user) => {
         if (err) {
             return res.status(403).json({ error: 'Invalid or expired token' });
+        }
+        if (user.twoFactorChallenge) {
+            return res.status(403).json({ error: 'Complete two-factor authentication first' });
+        }
+        try {
+            const [rows] = await db.promise().query(
+                'SELECT enabled, authVersion FROM user_two_factor WHERE userID = ? AND enabled = 1',
+                [user.userID]
+            );
+            if (rows.length && (user.twoFactorVerified !== true
+                || user.twoFactorVersion !== Number(rows[0].authVersion))) {
+                return res.status(403).json({ error: 'Two-factor authentication is required' });
+            }
+        } catch (queryErr) {
+            console.error('Error checking two-factor status:', queryErr);
+            return res.status(500).json({ error: 'Could not verify authentication status' });
         }
         req.user = user;
         next();
     });
 };
+
+app.get('/settings/two-factor', authenticateToken, async (req, res) => {
+    try {
+        const [rows] = await db.promise().query(
+            'SELECT enabled FROM user_two_factor WHERE userID = ?',
+            [req.user.userID]
+        );
+        res.json({ enabled: !!(rows.length && rows[0].enabled) });
+    } catch (err) {
+        console.error('Error loading two-factor status:', err);
+        res.status(500).json({ error: 'Could not load two-factor status' });
+    }
+});
+
+app.post('/settings/two-factor/setup', authenticateToken, async (req, res) => {
+    try {
+        const [users] = await db.promise().query(
+            'SELECT username, password FROM users WHERE privateID = ?',
+            [req.user.userID]
+        );
+        if (!users.length || !(await bcrypt.compare((req.body || {}).password || '', users[0].password))) {
+            return res.status(401).json({ error: 'Current password is required' });
+        }
+
+        const { generateSecret, generateURI } = require('otplib');
+        const secret = generateSecret();
+        const uri = generateURI({ issuer: 'TCPipe', label: users[0].username, secret });
+        const qrCode = await QRCode.toDataURL(uri);
+        await db.promise().query(
+            `INSERT INTO user_two_factor (userID, secret, enabled, recoveryCodes)
+             VALUES (?, ?, 0, '[]')
+             ON DUPLICATE KEY UPDATE
+                 secret = IF(enabled = 0, VALUES(secret), secret),
+                 recoveryCodes = IF(enabled = 0, '[]', recoveryCodes)`,
+            [req.user.userID, encryptTotpSecret(secret)]
+        );
+        const [rows] = await db.promise().query(
+            'SELECT enabled FROM user_two_factor WHERE userID = ?',
+            [req.user.userID]
+        );
+        if (rows.length && rows[0].enabled) {
+            return res.status(409).json({ error: 'Two-factor authentication is already enabled' });
+        }
+        res.json({ qrCode, secret });
+    } catch (err) {
+        console.error('Error starting two-factor setup:', err);
+        res.status(500).json({ error: 'Could not start two-factor setup' });
+    }
+});
+
+app.post('/settings/two-factor/enable', authenticateToken, async (req, res) => {
+    try {
+        if (await isTwoFactorLocked(req.user.userID)) {
+            return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+        }
+        const [rows] = await db.promise().query(
+            'SELECT secret FROM user_two_factor WHERE userID = ? AND enabled = 0',
+            [req.user.userID]
+        );
+        const step = rows.length
+            ? await verifyTotp(decryptTotpSecret(rows[0].secret), (req.body || {}).code)
+            : null;
+        if (step === null) {
+            const locked = await recordTwoFactorFailure(req.user.userID);
+            return res.status(locked ? 429 : 401).json({ error: 'Invalid authenticator code' });
+        }
+
+        const recoveryCodes = Array.from({ length: 10 }, () =>
+            crypto.randomBytes(10).toString('hex').toUpperCase()
+        );
+        const [result] = await db.promise().query(
+            `UPDATE user_two_factor
+             SET enabled = 1, recoveryCodes = ?, lastUsedStep = ?,
+                 failedAttempts = 0, lockedUntil = NULL, authVersion = authVersion + 1
+             WHERE userID = ? AND enabled = 0`,
+            [JSON.stringify(recoveryCodes.map(hashRecoveryCode)), step, req.user.userID]
+        );
+        if (!result.affectedRows) return res.status(409).json({ error: 'Setup expired. Start again.' });
+        const [versionRows] = await db.promise().query(
+            'SELECT authVersion FROM user_two_factor WHERE userID = ?',
+            [req.user.userID]
+        );
+        const token = issueTwoFactorToken(req.user.userID, versionRows[0].authVersion);
+        res.json({ enabled: true, recoveryCodes, token });
+    } catch (err) {
+        console.error('Error enabling two-factor authentication:', err);
+        res.status(500).json({ error: 'Could not enable two-factor authentication' });
+    }
+});
+
+app.post('/settings/two-factor/disable', authenticateToken, async (req, res) => {
+    try {
+        if (await isTwoFactorLocked(req.user.userID)) {
+            return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+        }
+        const body = req.body || {};
+        const [users] = await db.promise().query(
+            'SELECT password FROM users WHERE privateID = ?',
+            [req.user.userID]
+        );
+        const [rows] = await db.promise().query(
+            'SELECT secret, lastUsedStep FROM user_two_factor WHERE userID = ? AND enabled = 1',
+            [req.user.userID]
+        );
+        const validPassword = users.length && await bcrypt.compare(body.password || '', users[0].password);
+        const step = rows.length ? await verifyTotp(decryptTotpSecret(rows[0].secret), body.code) : null;
+        if (!validPassword || step === null || step <= Number(rows[0]?.lastUsedStep ?? -1)) {
+            const locked = await recordTwoFactorFailure(req.user.userID);
+            return res.status(locked ? 429 : 401).json({ error: 'Invalid password or authenticator code' });
+        }
+        await db.promise().query(
+            `UPDATE user_two_factor SET enabled = 0, secret = NULL, recoveryCodes = '[]',
+                 lastUsedStep = NULL, authVersion = authVersion + 1,
+                 failedAttempts = 0, lockedUntil = NULL
+             WHERE userID = ?`,
+            [req.user.userID]
+        );
+        res.json({ enabled: false });
+    } catch (err) {
+        console.error('Error disabling two-factor authentication:', err);
+        res.status(500).json({ error: 'Could not disable two-factor authentication' });
+    }
+});
 
 // ===== TRANSACTION FIELDS (shared by /newDeal and the edit route) ===== ///
 // Only these columns may be filled in from a form (whitelist).
