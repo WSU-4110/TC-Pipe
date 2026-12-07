@@ -8,9 +8,15 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const { nanoid, customAlphabet } = require('nanoid');
 const createAssistant = require('./assistant');
+const createBugReports = require('./bugReports');
+const createLoginGuard = require('./loginGuard');
+const { waitText } = createLoginGuard;
 dotenv.config();
 
 const app = express();
+// Behind the Elastic Beanstalk load balancer, so req.ip is the visitor's address, not the balancer's.
+// Set TRUST_PROXY=0 when running locally without a proxy.
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
 app.use(cors());
 app.use(express.json());
 
@@ -110,6 +116,15 @@ const createDatabaseIfNotExists = () => {
 };
 createDatabaseIfNotExists();
 
+// Bug reports: saves them in MySQL and emails the team (Backend/bugReports.js)
+const bugReports = createBugReports({ db });
+app.use(bugReports.serverErrorMiddleware); // every 5xx answer becomes an automatic report
+bugReports.init();
+
+// Login brute-force protection: 5 wrong passwords = that username is locked for 1 hour (Backend/loginGuard.js)
+const loginGuard = createLoginGuard({ db });
+loginGuard.init();
+
 console.log({ PORT, HOST, USER, PORT, API_PORT, hasJWT: !!process.env.JWT_SECRET });
 // ===== USER REGISTRATION / USER LOGIN ===== ///
 // registration
@@ -155,14 +170,55 @@ app.post('/register', async (req, res) => {
     }
 });
 
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
+
 // login
+// 5 wrong passwords for the same username within an hour locks that username for an hour
 app.post('/login', async (req, res) => {
-    const { username, password } = req.body;
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim()) {
+        return res.status(400).json({ error: 'Username and password are required' });
+    }
+    const tooMany = (seconds) => {
+        res.set('Retry-After', String(seconds));
+        return res.status(429).json({
+            error: `Too many failed login attempts. Please try again in ${waitText(seconds)}.`,
+            retryAfterSeconds: seconds
+        });
+    };
     try {
+        // 1. already locked? Refuse before looking at the password, so a correct guess does not help
+        try {
+            const lock = await loginGuard.check(username, req.ip);
+            if (lock.locked) return tooMany(lock.retryAfterSeconds);
+        } catch (err) {
+            console.error('Login guard check failed (continuing without it):', err.message);
+        }
+
+        // 2. check the password
         const [rows] = await db.promise().query('SELECT * FROM users WHERE username = ?', [username]);
-        if (!rows.length || !(await bcrypt.compare(password, rows[0].password))) {
+        // an unknown username is compared against a dummy hash too, so it takes as long as a wrong password
+        const passwordOk = await bcrypt.compare(password, rows.length ? rows[0].password : DUMMY_HASH);
+        if (!rows.length || !passwordOk) {
+            // 3. wrong: count it. The answer is the same for a wrong password and an unknown username.
+            let state = { locked: false };
+            try {
+                state = await loginGuard.recordFailure(username, req.ip);
+            } catch (err) {
+                console.error('Login guard could not record the failure:', err.message);
+            }
+            if (state.justLocked) {
+                // tell the team: someone may be guessing this account's password
+                bugReports.record({ source: 'auto-server', category: 'login', description: '', email: '', userAgent: req.headers['user-agent'] || '', context: '',
+                    stack: '', errorName: 'LoginLockout', pageURL: '/login',
+                    errorMessage: `Login locked for 1 hour after repeated wrong passwords: username "${username.trim().slice(0, 60)}" from IP ${req.ip}` }).catch(() => {});
+            }
+            if (state.locked) return tooMany(state.retryAfterSeconds);
             return res.status(401).json({ error: 'Invalid credentials' });
         }
+
+        // 4. correct: forget the earlier mistakes
+        loginGuard.recordSuccess(username).catch(err => console.error('Login guard reset failed:', err.message));
         const token = jwt.sign({ userID: rows[0].privateID }, process.env.JWT_SECRET, { expiresIn: '24h' });
         res.json({ token });
     } catch (err) {
@@ -397,6 +453,16 @@ app.post('/settings', authenticateToken, async (req, res) => {
 // POST /assistant answers help questions (needs the login token like the other routes)
 app.use('/assistant', createAssistant({ authenticateToken }).router);
 
+// ===== Bug reports ===== ///
+// POST /bug-reports sends a report (login optional), GET /bug-reports lists them (admin key).
+// Must come before the catch-all below, or GET /bug-reports would return the React page.
+app.use('/bug-reports', bugReports.router);
+process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled rejection:', reason);
+    bugReports.record({ source: 'auto-server', category: 'other', description: '', email: '', userAgent: '', context: '', stack: String(reason && reason.stack || '').slice(0, 4000),
+        errorName: 'UnhandledRejection', errorMessage: String(reason && reason.message || reason).slice(0, 500), pageURL: 'server' }).catch(() => {});
+});
+
 // Serve React frontend
 app.use(express.static(path.join(__dirname, 'frontend/dist')));
 
@@ -405,9 +471,14 @@ app.get(/.*/, (req, res) => {
   res.sendFile(path.join(__dirname, 'frontend/dist', 'index.html'));
 });
 
+app.use(bugReports.errorHandler); // must stay after all routes
+
 // ===== Start the server ===== ///
-app.listen(PORT, () => { 
+const server = app.listen(PORT, () => { 
     console.log(`Server is running on port ${PORT}`);
 });
 
 app.get('/', (req, res) => res.status(200).send('OK'));
+
+// lets the tests start and stop the server
+module.exports = { app, server };

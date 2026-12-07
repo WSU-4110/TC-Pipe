@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { submitUserReport } from './scripts/bugReporter.js';
 import "./styleSheets/style.css";
 import "./styleSheets/theme.css";
 import "./styleSheets/help.css";
@@ -126,23 +127,11 @@ const MAX_CHARS = 2000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMPTY_REPORT = { category: '', page: 'dashboard', description: '', email: '' };
 
-// DEMO MODE: there is no bug-report route on the backend yet, so this fakes
-// a successful send and makes up a reference number. Open /help?mock=fail to
-// see the failure message. Replace with a real fetch() once the route exists.
-function sendReport(report, forceFail) {
-    return new Promise(resolve => {
-        setTimeout(() => {
-            if (forceFail) {
-                resolve({ ok: false });
-                return;
-            }
-            const d = new Date();
-            const p = n => String(n).padStart(2, '0');
-            const reportID = 'BR-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' +
-                Math.random().toString(16).slice(2, 10).toUpperCase().padEnd(8, '0');
-            resolve({ ok: true, reportID, emailRequested: !!report.email });
-        }, 400);
-    });
+// Sends the report to POST /bug-reports (see scripts/bugReporter.js). It retries up to 3 times.
+// Open /help?mock=fail to see the failure message without breaking anything.
+async function sendReport(report, forceFail) {
+    if (forceFail) return { ok: false };
+    return submitUserReport(report);
 }
 
 // one accordion row: <details> opens/closes by itself, no state needed
