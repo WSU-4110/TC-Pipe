@@ -1,0 +1,251 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   calendar.css — dark-theme overrides for react-big-calendar
+   All rules are scoped to .calendar-wrap so they don't bleed into the rest
+   of the app. The RBC default stylesheet handles layout/positioning; we only
+   override colors, borders, and typography here.
+───────────────────────────────────────────────────────────────────────── */
+
+/* ── Wrapper ── */
+.calendar-wrap {
+    margin-top: 1rem;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+/* Root calendar element */
+.calendar-wrap .rbc-calendar {
+    color: #e2eaf4;
+    font-family: inherit;
+    font-size: 13px;
+}
+
+/* ── Toolbar (Prev/Next, Today, Month/Week/Day tabs) ── */
+.calendar-wrap .rbc-toolbar {
+    margin-bottom: 1rem;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.calendar-wrap .rbc-toolbar button {
+    background: transparent;
+    border: 1px solid #243348;
+    color: #7a95b2;
+    border-radius: 6px;
+    padding: 5px 12px;
+    cursor: pointer;
+    font-size: 12px;
+    font-family: inherit;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.calendar-wrap .rbc-toolbar button:hover {
+    background: #182334;
+    color: #e2eaf4;
+    border-color: #3b82f6;
+}
+
+/* The active view tab (Month / Week / Day) */
+.calendar-wrap .rbc-toolbar button.rbc-active,
+.calendar-wrap .rbc-toolbar button.rbc-active:hover {
+    background: #243348;
+    color: #e2eaf4;
+    border-color: #3b82f6;
+}
+
+/* "December 2024" title in the middle */
+.calendar-wrap .rbc-toolbar-label {
+    font-weight: 600;
+    font-size: 15px;
+    color: #e2eaf4;
+}
+
+/* ── Month view grid ── */
+.calendar-wrap .rbc-month-view {
+    border: 1px solid #243348;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0a1628;
+}
+
+/* Day-of-week column headers (Sun, Mon, Tue…) */
+.calendar-wrap .rbc-header {
+    background: #0f1e2d;
+    border-bottom: 1px solid #243348;
+    color: #7a95b2;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 7px 4px;
+}
+
+.calendar-wrap .rbc-header + .rbc-header {
+    border-left: 1px solid #243348;
+}
+
+/* Individual day cells */
+.calendar-wrap .rbc-day-bg {
+    background: #0a1628;
+}
+
+.calendar-wrap .rbc-day-bg + .rbc-day-bg {
+    border-left: 1px solid #182334;
+}
+
+/* Days outside the current month (grayed out) */
+.calendar-wrap .rbc-off-range-bg {
+    background: #07111e;
+}
+
+.calendar-wrap .rbc-off-range .rbc-button-link {
+    color: #2e4258;
+}
+
+/* Today's cell gets a subtle highlight */
+.calendar-wrap .rbc-today {
+    background: #101e30;
+}
+
+/* Row dividers between weeks */
+.calendar-wrap .rbc-month-row + .rbc-month-row {
+    border-top: 1px solid #182334;
+}
+
+/* The date number inside each cell */
+.calendar-wrap .rbc-date-cell {
+    padding: 3px 5px;
+}
+
+.calendar-wrap .rbc-date-cell .rbc-button-link {
+    color: #7a95b2;
+    font-size: 12px;
+}
+
+/* Today's date number */
+.calendar-wrap .rbc-date-cell.rbc-now .rbc-button-link {
+    color: #3b82f6;
+    font-weight: 700;
+}
+
+/* ── Week and Day views ── */
+.calendar-wrap .rbc-time-view {
+    border: 1px solid #243348;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0a1628;
+}
+
+.calendar-wrap .rbc-time-header-content {
+    border-left: 1px solid #243348;
+}
+
+/* Each time slot row (the horizontal divisions) */
+.calendar-wrap .rbc-timeslot-group {
+    border-bottom: 1px solid #182334;
+}
+
+/* The time labels on the left (12 AM, 1 AM…) */
+.calendar-wrap .rbc-time-slot {
+    color: #3d566e;
+    font-size: 11px;
+}
+
+.calendar-wrap .rbc-time-gutter .rbc-timeslot-group {
+    border-right: 1px solid #243348;
+}
+
+.calendar-wrap .rbc-time-content {
+    border-top: 1px solid #243348;
+}
+
+/* The thin blue line showing the current time */
+.calendar-wrap .rbc-current-time-indicator {
+    background: #3b82f6;
+    height: 2px;
+}
+
+/* All-day strip in week/day view */
+.calendar-wrap .rbc-allday-cell {
+    background: #0f1e2d;
+}
+
+/* ── Events ── */
+/* The base event block — our eventPropGetter adds the color-specific styles */
+.calendar-wrap .rbc-event {
+    border: none;
+    outline: none;
+    box-shadow: none;
+}
+
+.calendar-wrap .rbc-event:focus {
+    outline: 2px solid #3b82f6;
+    outline-offset: 1px;
+}
+
+/* The "+ N more" link in month cells */
+.calendar-wrap .rbc-show-more {
+    color: #3b82f6;
+    font-size: 11px;
+    font-weight: 500;
+    background: transparent;
+    padding: 1px 4px;
+}
+
+.calendar-wrap .rbc-show-more:hover {
+    color: #60a5fa;
+}
+
+/* ── Popup (the box that opens when you click "+ N more") ── */
+.calendar-wrap .rbc-overlay {
+    background: #152032;
+    border: 1px solid #243348;
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    padding: 8px;
+    min-width: 200px;
+}
+
+.calendar-wrap .rbc-overlay-header {
+    border-bottom: 1px solid #243348;
+    color: #7a95b2;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 0 0 6px 0;
+    margin-bottom: 6px;
+}
+
+/* ── Legend ── */
+.cal-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.25rem;
+}
+
+.cal-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    align-items: center;
+    padding-top: 4px;
+}
+
+.cal-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: #7a95b2;
+    white-space: nowrap;
+}
+
+.cal-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}

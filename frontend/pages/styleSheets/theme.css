@@ -46,8 +46,8 @@ body:has(.tc-dark) {
     display: flex; align-items: center;
     padding: 0 24px; gap: 32px;
 }
-.tc-dark .nav-brand { font-size: 16px; font-weight: 700; color: var(--text); white-space: nowrap; letter-spacing: -0.3px; cursor: pointer; }
-.tc-dark .nav-brand span { color: var(--accent); }
+.tc-dark .nav-brand { cursor: pointer; display: flex; align-items: center; flex-shrink: 0; }
+.tc-dark .nav-logo { height: 36px; width: auto; border-radius: 8px; display: block; }
 .tc-dark .nav-links { display: flex; align-items: center; gap: 4px; flex: 1; }
 .tc-dark .nav-links a {
     padding: 6px 12px; border-radius: 6px;
