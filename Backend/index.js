@@ -145,6 +145,10 @@ app.post('/register', async (req, res) => {
         );
         const token = jwt.sign({ userID: result.insertId }, process.env.JWT_SECRET, { expiresIn: '24h' });
         console.log('flag: user created successfully');
+        const { sendWelcomeEmail } = require('./email');
+
+        await sendWelcomeEmail(email, firstname);   
+
         res.status(201).json({ message: 'User created successfully', token });
     } catch (err) {
         if (err.code === 'ER_DUP_ENTRY') {
