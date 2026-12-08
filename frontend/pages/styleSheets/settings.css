@@ -109,3 +109,87 @@
     .st-page .form-grid { grid-template-columns: 1fr; }
     .st-page .page-wrap { padding: 24px 16px 96px; }
 }
+
+/* ===== DANGER ZONE ===== */
+.danger-zone {
+    border-color: #ef444433;
+}
+.danger-zone h2 {
+    color: #ef4444;
+}
+
+/* ===== SHARED BUTTON VARIANTS ===== */
+.btn-danger {
+    background: #ef4444;
+    color: #fff;
+    border: none;
+}
+.btn-danger:hover:not(:disabled) {
+    background: #dc2626;
+}
+.btn-secondary {
+    background: transparent;
+    color: var(--text-secondary, #7a95b2);
+    border: 1px solid #2a3f55;
+}
+.btn-secondary:hover:not(:disabled) {
+    background: #0f1e2e;
+}
+
+/* ===== DELETE ACCOUNT MODAL ===== */
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+}
+.modal-box {
+    background: #0d1b2a;
+    border: 1px solid #2a3f55;
+    border-radius: 10px;
+    padding: 32px;
+    width: 100%;
+    max-width: 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.modal-box h3 {
+    margin: 0;
+    color: #ef4444;
+    font-size: 1.1rem;
+}
+.modal-box p {
+    margin: 0;
+    color: #7a95b2;
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+.modal-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    background: #07111e;
+    border: 1px solid #2a3f55;
+    border-radius: 6px;
+    color: #e2eaf4;
+    font-size: 0.9rem;
+}
+.modal-input:focus {
+    outline: none;
+    border-color: #ef4444;
+}
+.modal-error {
+    margin: 0;
+    color: #ef4444 !important;
+    font-size: 0.85rem !important;
+}
+.modal-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    margin-top: 4px;
+}

@@ -91,6 +91,12 @@ function Settings() {
     const [username, setUsername] = useState('');
     const [savingProfile, setSavingProfile] = useState(false);
 
+    // delete-account modal
+    const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [deletePassword, setDeletePassword] = useState('');
+    const [deleting, setDeleting] = useState(false);
+    const [deleteError, setDeleteError] = useState('');
+
     // ======================== TOAST MESSAGE ========================= //
     const [toast, setToast] = useState({ message: '', type: 'success', show: false });
     const toastTimer = useRef(null);
@@ -188,6 +194,39 @@ function Settings() {
         const trimmed = Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, v.trim()]));
         saveData('tcDealDefaults', trimmed);
         showToast('Deal defaults saved.', 'success');
+    };
+
+    // ======================== DELETE ACCOUNT ========================= //
+    const deleteAccount = async () => {
+        if (!deletePassword) {
+            setDeleteError('Please enter your password to confirm.');
+            return;
+        }
+        const headers = authHeaders();
+        if (!headers) { navigate('/login'); return; }
+
+        setDeleting(true);
+        setDeleteError('');
+        try {
+            const response = await fetch(`${API_URL}/account`, {
+                method: 'DELETE',
+                headers,
+                body: JSON.stringify({ password: deletePassword }),
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                // Wrong password or server error — show the message, stay on the modal
+                setDeleteError(data.error || 'Something went wrong. Try again.');
+                setDeleting(false);
+                return;
+            }
+            // Success: wipe the token and send them to login
+            localStorage.removeItem('token');
+            navigate('/login');
+        } catch {
+            setDeleteError('Could not reach the server.');
+            setDeleting(false);
+        }
     };
 
     // preferences save as soon as they change (no Save button, like Julian's page)
@@ -297,7 +336,64 @@ function Settings() {
                         </select>
                     </div>
                 </div>
+
+                {/* ---------- DANGER ZONE ---------- */}
+                <div className="settings-card danger-zone">
+                    <div className="settings-card-header">
+                        <h2>Danger Zone</h2>
+                        <p>Permanently delete your account and every deal associated with it. This cannot be undone.</p>
+                    </div>
+                    <div className="save-row">
+                        <button
+                            type="button"
+                            className="btn btn-danger"
+                            onClick={() => { setDeletePassword(''); setDeleteError(''); setShowDeleteModal(true); }}
+                        >
+                            Delete Account
+                        </button>
+                    </div>
+                </div>
             </div>
+
+            {/* ---------- DELETE ACCOUNT MODAL ---------- */}
+            {showDeleteModal && (
+                <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delModalTitle">
+                    <div className="modal-box">
+                        <h3 id="delModalTitle">Delete Your Account?</h3>
+                        <p>
+                            This will permanently remove your account and all associated deals.
+                            There is no way to recover this data.
+                        </p>
+                        <input
+                            type="password"
+                            className="modal-input"
+                            placeholder="Enter your password to confirm"
+                            value={deletePassword}
+                            onChange={e => { setDeletePassword(e.target.value); setDeleteError(''); }}
+                            autoFocus
+                        />
+                        {deleteError && <p className="modal-error">{deleteError}</p>}
+                        <div className="modal-actions">
+                            <button
+                                type="button"
+                                className="btn btn-secondary"
+                                onClick={() => setShowDeleteModal(false)}
+                                disabled={deleting}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-danger"
+                                onClick={deleteAccount}
+                                disabled={deleting}
+                            >
+                                {deleting ? <><span className="spin"></span> Deleting…</> : 'Yes, Delete My Account'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             <div id="toast" className={(toast.show ? 'show ' : '') + toast.type} role="status" aria-live="polite">
                 {toast.message}

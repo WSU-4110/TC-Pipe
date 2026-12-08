@@ -415,3 +415,32 @@ app.listen(PORT, () => {
 });
 
 app.get('/', (req, res) => res.status(200).send('OK'));
+
+
+app.delete('/account', authenticateToken, async (req, res) => {
+    const { password } = req.body;
+
+    if (!password) {
+        return res.status(400).json({ error: 'Password is required to delete your account' });
+    }
+
+    try {
+        const [rows] = await db.promise().query(
+            'SELECT * FROM users WHERE privateID = ?', [req.user.userID]
+        );
+        if (!rows.length) return res.status(404).json({ error: 'User not found' });
+
+        const valid = await bcrypt.compare(password, rows[0].password);
+        if (!valid) return res.status(401).json({ error: 'Incorrect password' });
+
+        // ON DELETE CASCADE handles transactions automatically
+        await db.promise().query(
+            'DELETE FROM users WHERE privateID = ?', [req.user.userID]
+        );
+
+        res.json({ message: 'Account deleted successfully' });
+    } catch (err) {
+        console.error('Error deleting account:', err);
+        res.status(500).json({ error: 'Internal server error (delete account)' });
+    }
+});
