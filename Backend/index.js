@@ -8,9 +8,13 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const { nanoid, customAlphabet } = require('nanoid');
 const createAssistant = require('./assistant');
+<<<<<<< HEAD
 const createBugReports = require('./bugReports');
 const createLoginGuard = require('./loginGuard');
 const { waitText } = createLoginGuard;
+=======
+const createEmailPdf = require('./emailPdf');
+>>>>>>> adminCreator
 dotenv.config();
 
 const app = express();
@@ -113,7 +117,52 @@ const createDatabaseIfNotExists = () => {
         FOREIGN KEY (userID) REFERENCES users(privateID) ON DELETE CASCADE
         )`, (err) => {(err) ? console.error('Error creating transactions table:', err) : console.log('Transactions table created or already exists.')}
     );
+
+    // admins live in their own table so a normal user can never log in as an admin
+    db.query(`CREATE TABLE IF NOT EXISTS admins (
+        adminID INT AUTO_INCREMENT PRIMARY KEY,
+        username VARCHAR(255) NOT NULL UNIQUE,
+        password VARCHAR(255) NOT NULL,
+        createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )`, (err) => {
+            if (err) return console.error('Error creating admins table:', err);
+            console.log('Admins table created or already exists.');
+            seedFirstAdmin();
+        }
+    );
 };
+
+// ===== FIRST ADMIN (TEMPORARY) ===== ///
+// TEMP: creates the very first admin account on startup, only if the admins table is empty.
+// 1. Fill in a username and password below.
+// 2. Deploy / start the server once and check the log for "First admin created".
+// 3. Set the password back to '' and deploy again, so it doesn't stay in the repo.
+// Once an admin exists this never runs again, so it can't overwrite anyone.
+// (FIRST_ADMIN_USERNAME / FIRST_ADMIN_PASSWORD environment variables override these, if set.)
+// Remove this whole section once there is a proper way to create admins.
+const FIRST_ADMIN = {
+    username: 'admin',
+    password: '', // <-- put the first admin's password here
+};
+
+const seedFirstAdmin = async () => {
+    const username = process.env.FIRST_ADMIN_USERNAME || FIRST_ADMIN.username;
+    const password = process.env.FIRST_ADMIN_PASSWORD || FIRST_ADMIN.password;
+    if (!username || !password) return; // nothing configured, skip
+
+    try {
+        const [rows] = await db.promise().query('SELECT COUNT(*) AS count FROM admins');
+        if (rows[0].count > 0) return; // an admin already exists, never overwrite
+
+        const hash = await bcrypt.hash(password, 10);
+        await db.promise().query('INSERT INTO admins (username, password) VALUES (?, ?)', [username, hash]);
+        console.log(`First admin created: ${username}`);
+    } catch (err) {
+        console.error('Error creating first admin:', err);
+    }
+};
+// ===== END FIRST ADMIN ===== ///
+
 createDatabaseIfNotExists();
 
 // Bug reports: saves them in MySQL and emails the team (Backend/bugReports.js)
@@ -244,6 +293,35 @@ const authenticateToken = (req, res, next) => {
         next();
     });
 };
+
+// ===== ADMIN LOGIN ===== ///
+app.post('/admin/login', async (req, res) => {
+    const { username, password } = req.body;
+    try {
+        const [rows] = await db.promise().query('SELECT * FROM admins WHERE username = ?', [username]);
+        if (!rows.length || !(await bcrypt.compare(password, rows[0].password))) {
+            return res.status(401).json({ error: 'Invalid credentials' });
+        }
+        const token = jwt.sign({ adminID: rows[0].adminID, role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '8h' });
+        res.json({ token, username: rows[0].username });
+    } catch (err) {
+        console.error('Error logging in admin:', err);
+        res.status(500).json({ error: 'Internal server error, (admin login)' });
+    }
+});
+
+// use after authenticateToken on any admin-only route: app.get('/admin/x', authenticateToken, requireAdmin, ...)
+const requireAdmin = (req, res, next) => {
+    if (req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Admin access required' });
+    }
+    next();
+};
+
+// lets the admin page check that its saved token is still a valid admin token
+app.get('/admin/me', authenticateToken, requireAdmin, (req, res) => {
+    res.json({ adminID: req.user.adminID });
+});
 
 // ===== TRANSACTION FIELDS (shared by /newDeal and the edit route) ===== ///
 // Only these columns may be filled in from a form (whitelist).
@@ -453,6 +531,7 @@ app.post('/settings', authenticateToken, async (req, res) => {
 // POST /assistant answers help questions (needs the login token like the other routes)
 app.use('/assistant', createAssistant({ authenticateToken }).router);
 
+<<<<<<< HEAD
 // ===== Bug reports ===== ///
 // POST /bug-reports sends a report (login optional), GET /bug-reports lists them (admin key).
 // Must come before the catch-all below, or GET /bug-reports would return the React page.
@@ -472,6 +551,12 @@ app.get(/.*/, (req, res) => {
 });
 
 app.use(bugReports.errorHandler); // must stay after all routes
+=======
+// ===== Email a transaction as a PDF ===== ///
+// POST /transactions/:fileID/email-pdf  sends the deal as a PDF attachment (needs SMTP_* env vars, see emailPdf.js)
+// POST /transactions/:fileID/pdf        returns the same PDF with the email info on top, to view or download
+app.use('/transactions', createEmailPdf({ db, authenticateToken }).router);
+>>>>>>> adminCreator
 
 // ===== Start the server ===== ///
 const server = app.listen(PORT, () => { 

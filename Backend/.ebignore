@@ -1,3 +1,3 @@
 node_modules/
-.env
 *.log
+# .env IS deployed on purpose: the backend reads FIRST_ADMIN_* from it on Beanstalk
