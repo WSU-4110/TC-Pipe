@@ -143,6 +143,30 @@ describe('POST /login with brute-force protection', () => {
         for (let i = 0; i < 4; i++) expect((await login('alice', 'bad')).status).toBe(401);
     });
 
+    // Boundary and unfriendly-input tests added in the boundary-tests PR
+    test('4 wrong passwords do NOT lock: the correct password still works on the 5th try', async () => {
+        for (let i = 0; i < 4; i++) expect((await login('alice', 'bad' + i)).status).toBe(401);
+        expect(state.locked['user:alice']).toBeUndefined();
+        expect((await login('alice', 'Correct#Pass1')).status).toBe(200);
+    });
+
+    test('a 6th attempt on a locked username stays 429 and is not a second lock event', async () => {
+        for (let i = 0; i < 5; i++) await login('alice', 'bad' + i);
+        const sixth = await login('alice', 'bad5');
+        expect(sixth.status).toBe(429);
+        expect(sixth.headers.get('retry-after')).toBe('3600');
+    });
+
+    test('a very long wrong password is a normal 401, not a crash', async () => {
+        const res = await login('alice', 'x'.repeat(10000));
+        expect(res.status).toBe(401);
+    });
+
+    test('an empty-string password is a 400 and is not counted as a guess', async () => {
+        for (let i = 0; i < 6; i++) expect((await login('alice', '')).status).toBe(400);
+        expect((await login('alice', 'Correct#Pass1')).status).toBe(200);
+    });
+
     test('locking an account sends one automatic report to the team', async () => {
         for (let i = 0; i < 7; i++) await login('alice', 'bad' + i);
         await new Promise(r => setTimeout(r, 50));

@@ -24,3 +24,10 @@ DELETE FROM login_guard WHERE keyName = 'user:theirusername';
 `TEST_DB_HOST=127.0.0.1 TEST_DB_USER=root TEST_DB_PASSWORD=pw TEST_DB_NAME=tc_test npx jest loginGuard.sql`
 
 **Files:** `Backend/loginGuard.js`, `Backend/index.js` (login route), `Backend/__tests__/loginRoute.test.js`, `Backend/__tests__/loginGuard.sql.test.js`.
+
+## Edge cases covered by tests
+
+- 4 wrong passwords never lock; the 5th does (`loginRoute.test.js`, "4 wrong passwords do NOT lock").
+- Attempts after the lock (6th, 7th, ...) stay 429 with `Retry-After: 3600`.
+- A very long wrong password (10,000 characters) is a normal 401.
+- An empty password is a 400 and does not count as a guess, so it cannot be used to lock someone else out of their account.
