@@ -2,7 +2,7 @@
 // (The SQL inside loginGuard is tested separately against a real MySQL in loginGuard.sql.test.js.)
 const bcrypt = require('bcrypt');
 
-const state = { reports: [], failures: {}, locked: {}, resets: [] };
+const state = { reports: [], failures: {}, locked: {}, resets: [], twoFactorEnabled: false };
 
 jest.mock('mysql2', () => {
     const pass = require('bcrypt').hashSync('Correct#Pass1', 4);
@@ -16,7 +16,14 @@ jest.mock('mysql2', () => {
             });
         },
         promise() {
-            return { query: async (sql, params) => [users.filter(u => u.username.toLowerCase() === String(params[0]).toLowerCase())] };
+            return {
+                query: async (sql, params) => {
+                    if (/FROM user_two_factor/.test(sql)) {
+                        return [state.twoFactorEnabled ? [{ enabled: 1, authVersion: 1 }] : []];
+                    }
+                    return [users.filter(u => u.username.toLowerCase() === String(params[0]).toLowerCase())];
+                }
+            };
         }
     };
     return { createPool: () => pool };
@@ -52,7 +59,13 @@ beforeAll(async () => {
     base = `http://127.0.0.1:${server.address().port}`;
 });
 afterAll(() => new Promise(r => server.close(r)));
-beforeEach(() => { state.failures = {}; state.locked = {}; state.resets = []; state.reports.length = 0; });
+beforeEach(() => {
+    state.failures = {};
+    state.locked = {};
+    state.resets = [];
+    state.reports.length = 0;
+    state.twoFactorEnabled = false;
+});
 
 const login = (username, password) => fetch(base + '/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password })
@@ -63,6 +76,22 @@ describe('POST /login with brute-force protection', () => {
         const res = await login('alice', 'Correct#Pass1');
         expect(res.status).toBe(200);
         expect((await res.json()).token).toBeTruthy();
+    });
+
+    test('an enabled second factor returns a short-lived challenge instead of an access token', async () => {
+        state.twoFactorEnabled = true;
+        const res = await login('alice', 'Correct#Pass1');
+        const body = await res.json();
+
+        expect(res.status).toBe(200);
+        expect(body.requiresTwoFactor).toBe(true);
+        expect(body.challengeToken).toBeTruthy();
+        expect(body.token).toBeUndefined();
+
+        const protectedResponse = await fetch(base + '/settings', {
+            headers: { Authorization: `Bearer ${body.challengeToken}` },
+        });
+        expect(protectedResponse.status).toBe(403);
     });
 
     test('wrong password gives 401 Invalid credentials', async () => {
@@ -112,6 +141,30 @@ describe('POST /login with brute-force protection', () => {
         await new Promise(r => setTimeout(r, 20));
         expect(state.resets).toContain('user:alice');
         for (let i = 0; i < 4; i++) expect((await login('alice', 'bad')).status).toBe(401);
+    });
+
+    // Boundary and unfriendly-input tests added in the boundary-tests PR
+    test('4 wrong passwords do NOT lock: the correct password still works on the 5th try', async () => {
+        for (let i = 0; i < 4; i++) expect((await login('alice', 'bad' + i)).status).toBe(401);
+        expect(state.locked['user:alice']).toBeUndefined();
+        expect((await login('alice', 'Correct#Pass1')).status).toBe(200);
+    });
+
+    test('a 6th attempt on a locked username stays 429 and is not a second lock event', async () => {
+        for (let i = 0; i < 5; i++) await login('alice', 'bad' + i);
+        const sixth = await login('alice', 'bad5');
+        expect(sixth.status).toBe(429);
+        expect(sixth.headers.get('retry-after')).toBe('3600');
+    });
+
+    test('a very long wrong password is a normal 401, not a crash', async () => {
+        const res = await login('alice', 'x'.repeat(10000));
+        expect(res.status).toBe(401);
+    });
+
+    test('an empty-string password is a 400 and is not counted as a guess', async () => {
+        for (let i = 0; i < 6; i++) expect((await login('alice', '')).status).toBe(400);
+        expect((await login('alice', 'Correct#Pass1')).status).toBe(200);
     });
 
     test('locking an account sends one automatic report to the team', async () => {

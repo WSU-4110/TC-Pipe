@@ -64,3 +64,22 @@ Users can organize and manage transactions using the following features:
 TCPipe aims to simplify real estate transaction management by bringing deal information, deadlines, risk indicators, and transaction actions into one accessible platform.
 
 It helps transaction coordinators and brokers stay organized, track progress, and keep important details within reach throughout the real estate closing process.
+
+## Two-Factor Authentication
+
+Users can enable time-based authenticator codes from Settings. They can also use one-time email codes at sign-in when SMTP is configured. Email codes expire after 10 minutes and can be requested once per minute.
+
+Configure these backend environment variables to enable email codes:
+
+| Variable | Description |
+|---|---|
+| `SMTP_HOST` | SMTP server hostname |
+| `SMTP_PORT` | SMTP server port (commonly `587` or `465`) |
+| `SMTP_SECURE` | Set to `true` for implicit TLS; port `465` defaults to secure when omitted |
+| `SMTP_USER` | SMTP account username, if required by the provider |
+| `SMTP_PASS` | SMTP account password or app password, if required by the provider |
+| `SMTP_FROM` | Sender address; falls back to `BUG_REPORT_FROM` or `SMTP_USER` |
+
+Keep SMTP credentials and other secrets in the deployment environment, not in source control or `.env` files committed to Git.
+
+Before deploying the backend, build the frontend from `frontend/` with `npm run build`. Vite writes the generated files to `Backend/frontend/dist`, which the backend serves.

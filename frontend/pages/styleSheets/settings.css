@@ -83,6 +83,12 @@
     margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border);
 }
 .st-page .save-row .note { margin-right: auto; font-size: 12px; color: var(--muted); }
+.st-page .two-factor-status { color: var(--muted); }
+.st-page .two-factor-status strong { color: var(--text); }
+.st-page .two-factor-qr { display: block; width: 192px; height: 192px; margin: 16px 0; background: #fff; padding: 8px; }
+.st-page .two-factor-secret { display: block; margin: 8px 0 16px; padding: 12px; background: var(--surface2); border-radius: 8px; overflow-wrap: anywhere; }
+.st-page .two-factor-recovery { margin-top: 20px; padding: 16px; background: var(--surface2); border-radius: 8px; }
+.st-page .two-factor-recovery ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding-left: 20px; }
 
 /* ── Toast (little message bottom-right) ─────────────── */
 .st-page #toast {
