@@ -90,6 +90,12 @@ function Settings() {
     const [prefs, setPrefs] = useState(() => ({ ...DEFAULT_PREFS, ...(loadData('tcPreferences') || {}) }));
     const [username, setUsername] = useState('');
     const [savingProfile, setSavingProfile] = useState(false);
+    const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+    const [twoFactorSetup, setTwoFactorSetup] = useState(null);
+    const [twoFactorRecoveryCodes, setTwoFactorRecoveryCodes] = useState([]);
+    const [twoFactorPassword, setTwoFactorPassword] = useState('');
+    const [twoFactorCode, setTwoFactorCode] = useState('');
+    const [savingTwoFactor, setSavingTwoFactor] = useState(false);
 
     // ======================== TOAST MESSAGE ========================= //
     const [toast, setToast] = useState({ message: '', type: 'success', show: false });
@@ -143,6 +149,12 @@ function Settings() {
                 setProfile(loaded);
                 setUsername(data.username || '');
                 saveData('tcSettings', loaded); // keep the browser copy in sync for TopNav / greeting / emails
+                const twoFactorResponse = await fetch(`${API_URL}/settings/two-factor`, {
+                    headers: { 'Authorization': `Bearer ${token}` },
+                });
+                if (!twoFactorResponse.ok) throw new Error('Could not load two-factor status.');
+                const twoFactorData = await twoFactorResponse.json();
+                if (!ignore) setTwoFactorEnabled(twoFactorData.enabled);
             } catch (err) {
                 console.error('Error loading settings:', err);
                 if (!ignore) showToast('Could not load your profile from the server.', 'error');
@@ -179,6 +191,48 @@ function Settings() {
             showToast(err.message === 'Failed to fetch' ? 'Could not reach the server.' : err.message, 'error');
         } finally {
             setSavingProfile(false);
+        }
+    };
+
+    const submitTwoFactor = async (e, action) => {
+        e.preventDefault();
+        const headers = authHeaders();
+        if (!headers) return navigate('/login');
+        setSavingTwoFactor(true);
+        try {
+            const body = action === 'setup'
+                ? { password: twoFactorPassword }
+                : { password: twoFactorPassword, code: twoFactorCode };
+            const response = await fetch(`${API_URL}/settings/two-factor/${action}`, {
+                method: 'POST', headers, body: JSON.stringify(body),
+            });
+            const data = await response.json();
+            if (response.status === 403) {
+                logoutIfRejected(response);
+                return;
+            }
+            if (!response.ok) throw new Error(data.error || 'Two-factor request failed.');
+
+            if (action === 'setup') {
+                setTwoFactorSetup({ qrCode: data.qrCode, secret: data.secret });
+            } else if (action === 'enable') {
+                localStorage.setItem('token', data.token);
+                setTwoFactorEnabled(true);
+                setTwoFactorSetup(null);
+                setTwoFactorRecoveryCodes(data.recoveryCodes);
+                setTwoFactorPassword('');
+                setTwoFactorCode('');
+            } else {
+                setTwoFactorEnabled(false);
+                setTwoFactorRecoveryCodes([]);
+                setTwoFactorPassword('');
+                setTwoFactorCode('');
+            }
+            showToast(`Two-factor authentication ${action === 'disable' ? 'disabled' : action === 'enable' ? 'enabled' : 'setup started'}.`);
+        } catch (err) {
+            showToast(err.message === 'Failed to fetch' ? 'Could not reach the server.' : err.message, 'error');
+        } finally {
+            setSavingTwoFactor(false);
         }
     };
 
@@ -240,6 +294,78 @@ function Settings() {
                         </button>
                     </div>
                 </form>
+
+                <section className="settings-card">
+                    <div className="settings-card-header">
+                        <h2>Two-Factor Authentication</h2>
+                        <p>Use an authenticator app to add a sign-in verification step. Email codes are also available when SMTP is configured.</p>
+                    </div>
+                    <p className="two-factor-status">
+                        Status: <strong>{twoFactorEnabled ? 'Enabled' : 'Not enabled'}</strong>
+                    </p>
+                    {twoFactorEnabled ? (
+                        <form onSubmit={e => submitTwoFactor(e, 'disable')}>
+                            <div className="form-grid">
+                                <div className="form-group">
+                                    <label htmlFor="twoFactorDisablePassword">Current password</label>
+                                    <input id="twoFactorDisablePassword" type="password" autoComplete="current-password"
+                                        value={twoFactorPassword} onChange={e => setTwoFactorPassword(e.target.value)} required />
+                                </div>
+                                <div className="form-group">
+                                    <label htmlFor="twoFactorDisableCode">Current authenticator code</label>
+                                    <input id="twoFactorDisableCode" inputMode="numeric" autoComplete="one-time-code"
+                                        pattern="[0-9]{6}" maxLength="6" value={twoFactorCode}
+                                        onChange={e => setTwoFactorCode(e.target.value.replace(/\D/g, ''))} required />
+                                </div>
+                            </div>
+                            <div className="save-row">
+                                <button type="submit" className="btn btn-ghost" disabled={savingTwoFactor}>
+                                    {savingTwoFactor ? 'Disabling…' : 'Disable Two-Factor'}
+                                </button>
+                            </div>
+                        </form>
+                    ) : twoFactorSetup ? (
+                        <form onSubmit={e => submitTwoFactor(e, 'enable')}>
+                            <p>Scan this QR code with Google Authenticator, Microsoft Authenticator, or another TOTP app.</p>
+                            <img className="two-factor-qr" src={twoFactorSetup.qrCode} alt="Authenticator setup QR code" />
+                            <p>If you can’t scan it, enter this setup key manually:</p>
+                            <code className="two-factor-secret">{twoFactorSetup.secret}</code>
+                            <div className="form-group">
+                                <label htmlFor="twoFactorEnableCode">Six-digit authenticator code</label>
+                                <input id="twoFactorEnableCode" inputMode="numeric" autoComplete="one-time-code"
+                                    pattern="[0-9]{6}" maxLength="6" value={twoFactorCode}
+                                    onChange={e => setTwoFactorCode(e.target.value.replace(/\D/g, ''))} required />
+                            </div>
+                            <div className="save-row">
+                                <button type="button" className="btn btn-ghost" onClick={() => setTwoFactorSetup(null)}>Cancel</button>
+                                <button type="submit" className="btn btn-primary" disabled={savingTwoFactor}>
+                                    {savingTwoFactor ? 'Verifying…' : 'Verify and Enable'}
+                                </button>
+                            </div>
+                        </form>
+                    ) : (
+                        <form onSubmit={e => submitTwoFactor(e, 'setup')}>
+                            <div className="form-group">
+                                <label htmlFor="twoFactorSetupPassword">Confirm your password to set up</label>
+                                <input id="twoFactorSetupPassword" type="password" autoComplete="current-password"
+                                    value={twoFactorPassword} onChange={e => setTwoFactorPassword(e.target.value)} required />
+                            </div>
+                            <div className="save-row">
+                                <button type="submit" className="btn btn-primary" disabled={savingTwoFactor}>
+                                    {savingTwoFactor ? 'Preparing…' : 'Set Up Authenticator'}
+                                </button>
+                            </div>
+                        </form>
+                    )}
+                    {twoFactorRecoveryCodes.length > 0 && (
+                        <div className="two-factor-recovery" role="status">
+                            <strong>Save these recovery codes now. They are shown only once.</strong>
+                            <ul>{twoFactorRecoveryCodes.map(code => (
+                                <li key={code}><code>{code.match(/.{1,4}/g).join('-')}</code></li>
+                            ))}</ul>
+                        </div>
+                    )}
+                </section>
 
                 {/* ---------- DEAL DEFAULTS ---------- */}
                 <form className="settings-card" onSubmit={saveDefaults}>
