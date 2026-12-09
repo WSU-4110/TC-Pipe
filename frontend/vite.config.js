@@ -8,8 +8,4 @@ export default defineConfig({
     outDir: '../Backend/frontend/dist',
     emptyOutDir: true,
   },
-  build: {
-    outDir: '../Backend/frontend/dist',
-    emptyOutDir: true,
-  },
 })
