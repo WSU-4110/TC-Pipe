@@ -222,7 +222,7 @@ const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 // 5 wrong passwords for the same username within an hour locks that username for an hour
 app.post('/login', async (req, res) => {
     const { username, password } = req.body || {};
-    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim()) {
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || password === '') {
         return res.status(400).json({ error: 'Username and password are required' });
     }
     const tooMany = (seconds) => {
