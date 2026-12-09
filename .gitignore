@@ -15,4 +15,7 @@ build/
 # OS files
 .DS_Store
 Thumbs.db
-.elasticbeanstalk/app_versions/
+
+# Elastic Beanstalk deploy bundles (they include Backend/.env, so never commit them)
+**/
+.elasticbeanstalk/app_versions/app_versions/

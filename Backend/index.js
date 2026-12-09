@@ -8,9 +8,16 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const { nanoid, customAlphabet } = require('nanoid');
 const createAssistant = require('./assistant');
+const createBugReports = require('./bugReports');
+const createLoginGuard = require('./loginGuard');
+const { waitText } = createLoginGuard;
+const createEmailPdf = require('./emailPdf');
 dotenv.config();
 
 const app = express();
+// Behind the Elastic Beanstalk load balancer, so req.ip is the visitor's address, not the balancer's.
+// Set TRUST_PROXY=0 when running locally without a proxy.
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
 app.use(cors());
 app.use(express.json());
 
@@ -107,8 +114,62 @@ const createDatabaseIfNotExists = () => {
         FOREIGN KEY (userID) REFERENCES users(privateID) ON DELETE CASCADE
         )`, (err) => {(err) ? console.error('Error creating transactions table:', err) : console.log('Transactions table created or already exists.')}
     );
+
+    // admins live in their own table so a normal user can never log in as an admin
+    db.query(`CREATE TABLE IF NOT EXISTS admins (
+        adminID INT AUTO_INCREMENT PRIMARY KEY,
+        username VARCHAR(255) NOT NULL UNIQUE,
+        password VARCHAR(255) NOT NULL,
+        createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )`, (err) => {
+            if (err) return console.error('Error creating admins table:', err);
+            console.log('Admins table created or already exists.');
+            seedFirstAdmin();
+        }
+    );
 };
+
+// ===== FIRST ADMIN (TEMPORARY) ===== ///
+// TEMP: creates the very first admin account on startup, only if the admins table is empty.
+// 1. Fill in a username and password below.
+// 2. Deploy / start the server once and check the log for "First admin created".
+// 3. Set the password back to '' and deploy again, so it doesn't stay in the repo.
+// Once an admin exists this never runs again, so it can't overwrite anyone.
+// (FIRST_ADMIN_USERNAME / FIRST_ADMIN_PASSWORD environment variables override these, if set.)
+// Remove this whole section once there is a proper way to create admins.
+const FIRST_ADMIN = {
+    username: 'admin',
+    password: '', // <-- put the first admin's password here
+};
+
+const seedFirstAdmin = async () => {
+    const username = process.env.FIRST_ADMIN_USERNAME || FIRST_ADMIN.username;
+    const password = process.env.FIRST_ADMIN_PASSWORD || FIRST_ADMIN.password;
+    if (!username || !password) return; // nothing configured, skip
+
+    try {
+        const [rows] = await db.promise().query('SELECT COUNT(*) AS count FROM admins');
+        if (rows[0].count > 0) return; // an admin already exists, never overwrite
+
+        const hash = await bcrypt.hash(password, 10);
+        await db.promise().query('INSERT INTO admins (username, password) VALUES (?, ?)', [username, hash]);
+        console.log(`First admin created: ${username}`);
+    } catch (err) {
+        console.error('Error creating first admin:', err);
+    }
+};
+// ===== END FIRST ADMIN ===== ///
+
 createDatabaseIfNotExists();
+
+// Bug reports: saves them in MySQL and emails the team (Backend/bugReports.js)
+const bugReports = createBugReports({ db });
+app.use(bugReports.serverErrorMiddleware); // every 5xx answer becomes an automatic report
+bugReports.init();
+
+// Login brute-force protection: 5 wrong passwords = that username is locked for 1 hour (Backend/loginGuard.js)
+const loginGuard = createLoginGuard({ db });
+loginGuard.init();
 
 console.log({ PORT, HOST, USER, PORT, API_PORT, hasJWT: !!process.env.JWT_SECRET });
 // ===== USER REGISTRATION / USER LOGIN ===== ///
@@ -159,14 +220,55 @@ app.post('/register', async (req, res) => {
     }
 });
 
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
+
 // login
+// 5 wrong passwords for the same username within an hour locks that username for an hour
 app.post('/login', async (req, res) => {
-    const { username, password } = req.body;
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim()) {
+        return res.status(400).json({ error: 'Username and password are required' });
+    }
+    const tooMany = (seconds) => {
+        res.set('Retry-After', String(seconds));
+        return res.status(429).json({
+            error: `Too many failed login attempts. Please try again in ${waitText(seconds)}.`,
+            retryAfterSeconds: seconds
+        });
+    };
     try {
+        // 1. already locked? Refuse before looking at the password, so a correct guess does not help
+        try {
+            const lock = await loginGuard.check(username, req.ip);
+            if (lock.locked) return tooMany(lock.retryAfterSeconds);
+        } catch (err) {
+            console.error('Login guard check failed (continuing without it):', err.message);
+        }
+
+        // 2. check the password
         const [rows] = await db.promise().query('SELECT * FROM users WHERE username = ?', [username]);
-        if (!rows.length || !(await bcrypt.compare(password, rows[0].password))) {
+        // an unknown username is compared against a dummy hash too, so it takes as long as a wrong password
+        const passwordOk = await bcrypt.compare(password, rows.length ? rows[0].password : DUMMY_HASH);
+        if (!rows.length || !passwordOk) {
+            // 3. wrong: count it. The answer is the same for a wrong password and an unknown username.
+            let state = { locked: false };
+            try {
+                state = await loginGuard.recordFailure(username, req.ip);
+            } catch (err) {
+                console.error('Login guard could not record the failure:', err.message);
+            }
+            if (state.justLocked) {
+                // tell the team: someone may be guessing this account's password
+                bugReports.record({ source: 'auto-server', category: 'login', description: '', email: '', userAgent: req.headers['user-agent'] || '', context: '',
+                    stack: '', errorName: 'LoginLockout', pageURL: '/login',
+                    errorMessage: `Login locked for 1 hour after repeated wrong passwords: username "${username.trim().slice(0, 60)}" from IP ${req.ip}` }).catch(() => {});
+            }
+            if (state.locked) return tooMany(state.retryAfterSeconds);
             return res.status(401).json({ error: 'Invalid credentials' });
         }
+
+        // 4. correct: forget the earlier mistakes
+        loginGuard.recordSuccess(username).catch(err => console.error('Login guard reset failed:', err.message));
         const token = jwt.sign({ userID: rows[0].privateID }, process.env.JWT_SECRET, { expiresIn: '24h' });
         res.json({ token });
     } catch (err) {
@@ -192,6 +294,35 @@ const authenticateToken = (req, res, next) => {
         next();
     });
 };
+
+// ===== ADMIN LOGIN ===== ///
+app.post('/admin/login', async (req, res) => {
+    const { username, password } = req.body;
+    try {
+        const [rows] = await db.promise().query('SELECT * FROM admins WHERE username = ?', [username]);
+        if (!rows.length || !(await bcrypt.compare(password, rows[0].password))) {
+            return res.status(401).json({ error: 'Invalid credentials' });
+        }
+        const token = jwt.sign({ adminID: rows[0].adminID, role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '8h' });
+        res.json({ token, username: rows[0].username });
+    } catch (err) {
+        console.error('Error logging in admin:', err);
+        res.status(500).json({ error: 'Internal server error, (admin login)' });
+    }
+});
+
+// use after authenticateToken on any admin-only route: app.get('/admin/x', authenticateToken, requireAdmin, ...)
+const requireAdmin = (req, res, next) => {
+    if (req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Admin access required' });
+    }
+    next();
+};
+
+// lets the admin page check that its saved token is still a valid admin token
+app.get('/admin/me', authenticateToken, requireAdmin, (req, res) => {
+    res.json({ adminID: req.user.adminID });
+});
 
 // ===== TRANSACTION FIELDS (shared by /newDeal and the edit route) ===== ///
 // Only these columns may be filled in from a form (whitelist).
@@ -401,6 +532,21 @@ app.post('/settings', authenticateToken, async (req, res) => {
 // POST /assistant answers help questions (needs the login token like the other routes)
 app.use('/assistant', createAssistant({ authenticateToken }).router);
 
+// ===== Email a transaction as a PDF ===== ///
+// POST /transactions/:fileID/email-pdf  sends the deal as a PDF attachment (needs SMTP_* env vars, see emailPdf.js)
+// POST /transactions/:fileID/pdf        returns the same PDF with the email info on top, to view or download
+app.use('/transactions', createEmailPdf({ db, authenticateToken }).router);
+
+// ===== Bug reports ===== ///
+// POST /bug-reports sends a report (login optional), GET /bug-reports lists them (admin key).
+// Must come before the catch-all below, or GET /bug-reports would return the React page.
+app.use('/bug-reports', bugReports.router);
+process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled rejection:', reason);
+    bugReports.record({ source: 'auto-server', category: 'other', description: '', email: '', userAgent: '', context: '', stack: String(reason && reason.stack || '').slice(0, 4000),
+        errorName: 'UnhandledRejection', errorMessage: String(reason && reason.message || reason).slice(0, 500), pageURL: 'server' }).catch(() => {});
+});
+
 // Serve React frontend
 app.use(express.static(path.join(__dirname, 'frontend/dist')));
 
@@ -409,12 +555,18 @@ app.get(/.*/, (req, res) => {
   res.sendFile(path.join(__dirname, 'frontend/dist', 'index.html'));
 });
 
+app.use(bugReports.errorHandler); // must stay after all routes
+
 // ===== Start the server ===== ///
-app.listen(PORT, () => { 
+const server = app.listen(PORT, () => { 
     console.log(`Server is running on port ${PORT}`);
 });
 
 app.get('/', (req, res) => res.status(200).send('OK'));
+
+
+
+
 
 
 app.delete('/account', authenticateToken, async (req, res) => {
@@ -443,4 +595,9 @@ app.delete('/account', authenticateToken, async (req, res) => {
         console.error('Error deleting account:', err);
         res.status(500).json({ error: 'Internal server error (delete account)' });
     }
+
+    
 });
+
+// lets the tests start and stop the server
+module.exports = { app, server };

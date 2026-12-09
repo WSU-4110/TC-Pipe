@@ -18,6 +18,17 @@ const STAGES = [
     { value: 'closed',         label: 'Closed' },
     { value: 'terminated',     label: 'Terminated' },
 ];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// the error text from a failed PDF / email request. A 404 that isn't JSON comes from Express itself
+// ("Cannot POST ..."), which means the deployed backend doesn't have the route yet.
+const pdfRouteError = async (response, fallback) => {
+    const isJson = (response.headers.get('Content-Type') || '').includes('application/json');
+    if (response.status === 404 && !isJson) {
+        return 'The server doesn’t have this feature yet. Deploy the latest backend to Elastic Beanstalk.';
+    }
+    const result = isJson ? await response.json().catch(() => ({})) : {};
+    return result.error || fallback;
+};
 const stageLabel = value => (STAGES.find(s => s.value === value) || {}).label || value || '—';
 
 const TEMPLATES = [
@@ -134,6 +145,10 @@ function Transactions() {
     const [template, setTemplate] = useState('');
     const [subject, setSubject] = useState('');
     const [body, setBody] = useState('');
+    const [recipient, setRecipient] = useState('');
+    const [sendingPdf, setSendingPdf] = useState(false);
+    const [openingPdf, setOpeningPdf] = useState(false);
+    const [sendStatus, setSendStatus] = useState(null); // { ok: true|false, text }
     const composerRef = useRef(null);
 
     // edit transaction: an editable copy of the selected deal (filled in by toggleAction)
@@ -339,6 +354,8 @@ function Transactions() {
             setTemplate('');
             setSubject('');
             setBody('');
+            setRecipient('');
+            setSendStatus(null);
         }
     };
     const closePanel = () => { setComposerDeal(null); setAction(''); };
@@ -446,6 +463,92 @@ function Transactions() {
         window.open('https://mail.google.com/mail/?view=cm&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body));
     const openInOutlook = () =>
         window.open('https://outlook.live.com/mail/0/deeplink/compose?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body));
+
+    // opens a PDF in a new tab: the email info on top, the full transaction below it.
+    // The browser's PDF viewer has its own download and print buttons.
+    const openPdf = async () => {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            navigate('/login');
+            return;
+        }
+        // open the tab right away (inside the click) so pop-up blockers allow it, then fill it in
+        const tab = window.open('', '_blank');
+        if (tab) tab.document.title = 'Building PDF…';
+        setOpeningPdf(true);
+        setSendStatus(null);
+        try {
+            const response = await fetch(`${API_URL}/transactions/${encodeURIComponent(composerDeal.id)}/pdf`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ to: recipient.trim(), subject, body }),
+            });
+            if (response.status === 401 || response.status === 403) {
+                if (tab) tab.close();
+                localStorage.removeItem('token');
+                navigate('/login');
+                return;
+            }
+            if (!response.ok) {
+                if (tab) tab.close();
+                setSendStatus({ ok: false, text: await pdfRouteError(response, 'Could not build the PDF.') });
+                return;
+            }
+            const url = URL.createObjectURL(await response.blob());
+            if (tab) {
+                tab.location.href = url;
+            } else {
+                // pop-ups blocked: download the file instead, so this page (and the composer) stays open
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `Transaction-${composerDeal.id}.pdf`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+            }
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+        } catch {
+            if (tab) tab.close();
+            setSendStatus({ ok: false, text: 'Could not reach the server. Check that the backend is running.' });
+        } finally {
+            setOpeningPdf(false);
+        }
+    };
+
+    // the server builds a PDF of this deal and emails it to the recipient as an attachment
+    const recipientValid = EMAIL_RE.test(recipient.trim());
+    const sendPdfEmail = async () => {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            navigate('/login');
+            return;
+        }
+        const fileID = composerDeal.id;
+        const to = recipient.trim();
+        setSendingPdf(true);
+        setSendStatus(null);
+        try {
+            const response = await fetch(`${API_URL}/transactions/${encodeURIComponent(fileID)}/email-pdf`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ to, subject, body }),
+            });
+            if (response.status === 401 || response.status === 403) {
+                localStorage.removeItem('token');
+                navigate('/login');
+                return;
+            }
+            if (!response.ok) {
+                setSendStatus({ ok: false, text: await pdfRouteError(response, 'Could not send the email.') });
+                return;
+            }
+            setSendStatus({ ok: true, text: `Sent the PDF for ${fileID} to ${to}.` });
+        } catch {
+            setSendStatus({ ok: false, text: 'Could not reach the server. Check that the backend is running.' });
+        } finally {
+            setSendingPdf(false);
+        }
+    };
 
     // ======================== TRANSACTIONS UI ========================= //
     return (
@@ -569,6 +672,11 @@ function Transactions() {
                             </select>
                         </div>
                         <div className="field">
+                            <label htmlFor="recipientEmail">Recipient Email</label>
+                            <input type="email" id="recipientEmail" placeholder="client@example.com" autoComplete="email"
+                                value={recipient} onChange={e => { setRecipient(e.target.value); setSendStatus(null); }} />
+                        </div>
+                        <div className="field">
                             <label htmlFor="subjectLine">Subject Line</label>
                             <input type="text" id="subjectLine" value={subject} onChange={e => setSubject(e.target.value)} />
                         </div>
@@ -580,8 +688,22 @@ function Transactions() {
                             <button type="button" className="btn btn-primary" onClick={copyEmail} disabled={!body}>Copy to Clipboard</button>
                             <button type="button" className="btn btn-ghost" onClick={openInGmail} disabled={!body}>Open in Gmail</button>
                             <button type="button" className="btn btn-ghost" onClick={openInOutlook} disabled={!body}>Open in Outlook</button>
+                            <button type="button" className="btn btn-ghost" onClick={sendPdfEmail}
+                                disabled={!recipientValid || !subject.trim() || sendingPdf}
+                                title={!recipientValid ? 'Enter the recipient email first' : !subject.trim() ? 'Add a subject line first' : 'Email this transaction as a PDF attachment'}>
+                                {sendingPdf ? 'Sending…' : 'Send as PDF'}
+                            </button>
+                            <button type="button" className="btn btn-ghost" onClick={openPdf} disabled={openingPdf}
+                                title="Open the email and full transaction as a PDF in a new tab, to view or download">
+                                {openingPdf ? 'Opening…' : 'Open PDF'}
+                            </button>
                             <button type="button" className="btn btn-ghost" onClick={closePanel}>Close</button>
                         </div>
+                        {sendStatus && (
+                            <div className={sendStatus.ok ? 'send-status success' : 'error-banner'} role={sendStatus.ok ? 'status' : 'alert'}>
+                                <span>{sendStatus.ok ? <strong>Email sent.</strong> : <strong>Something went wrong.</strong>} {sendStatus.text}</span>
+                            </div>
+                        )}
                     </div>
                 )}
 
