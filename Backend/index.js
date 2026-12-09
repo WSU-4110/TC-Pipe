@@ -8,13 +8,10 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const { nanoid, customAlphabet } = require('nanoid');
 const createAssistant = require('./assistant');
-<<<<<<< HEAD
 const createBugReports = require('./bugReports');
 const createLoginGuard = require('./loginGuard');
 const { waitText } = createLoginGuard;
-=======
 const createEmailPdf = require('./emailPdf');
->>>>>>> adminCreator
 dotenv.config();
 
 const app = express();
@@ -531,7 +528,11 @@ app.post('/settings', authenticateToken, async (req, res) => {
 // POST /assistant answers help questions (needs the login token like the other routes)
 app.use('/assistant', createAssistant({ authenticateToken }).router);
 
-<<<<<<< HEAD
+// ===== Email a transaction as a PDF ===== ///
+// POST /transactions/:fileID/email-pdf  sends the deal as a PDF attachment (needs SMTP_* env vars, see emailPdf.js)
+// POST /transactions/:fileID/pdf        returns the same PDF with the email info on top, to view or download
+app.use('/transactions', createEmailPdf({ db, authenticateToken }).router);
+
 // ===== Bug reports ===== ///
 // POST /bug-reports sends a report (login optional), GET /bug-reports lists them (admin key).
 // Must come before the catch-all below, or GET /bug-reports would return the React page.
@@ -551,12 +552,6 @@ app.get(/.*/, (req, res) => {
 });
 
 app.use(bugReports.errorHandler); // must stay after all routes
-=======
-// ===== Email a transaction as a PDF ===== ///
-// POST /transactions/:fileID/email-pdf  sends the deal as a PDF attachment (needs SMTP_* env vars, see emailPdf.js)
-// POST /transactions/:fileID/pdf        returns the same PDF with the email info on top, to view or download
-app.use('/transactions', createEmailPdf({ db, authenticateToken }).router);
->>>>>>> adminCreator
 
 // ===== Start the server ===== ///
 const server = app.listen(PORT, () => { 

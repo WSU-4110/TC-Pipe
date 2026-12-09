@@ -28,7 +28,8 @@
 
 const express = require('express');
 const nodemailer = require('nodemailer');
-const PDFDocument = require('pdfkit');
+// pdfkit is loaded inside buildTransactionPdf, not here: its font library is an ES module that
+// Jest can't parse, and the tests load index.js (which loads this file) without ever building a PDF.
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_SUBJECT = 200;
@@ -129,6 +130,7 @@ const COLORS = { ink: '#111827', muted: '#6b7280', rule: '#e5e7eb', accent: '#25
  * @returns {Promise<Buffer>}
  */
 function buildTransactionPdf(deal, agent = {}, email = null) {
+    const PDFDocument = require('pdfkit');
     return new Promise((resolve, reject) => {
         const doc = new PDFDocument({
             size: 'LETTER',
