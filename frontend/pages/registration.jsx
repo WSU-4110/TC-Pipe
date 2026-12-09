@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import "./styleSheets/theme.css"
 import "./styleSheets/loginStyle.css"
+import logoSrc from '../src/assets/logo.png'
 
 function Registration(){
     // ======================== ATTRIBUTES ========================= //
@@ -27,13 +28,24 @@ function Registration(){
     const handleSubmit = async (event) => {
         event.preventDefault();
         setMessage('');
+
+        // check the form here first, using the same rules as the backend (scripts/registrationValidator.js)
+        const form = { username, password, email, firstname, lastname,
+                       phoneNumber, linkedIn, brokerageORcompany, titleORrole };
+        const problem = validator.validate(form);
+        if (problem) {
+            setMessage(problem);
+            setMessageClass('error');
+            return;
+        }
+
         setLoading(true);
         try {
             const response = await fetch(`${API_URL}/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password, email, firstname, lastname,
-                                    phoneNumber, linkedIn, brokerageORcompany, titleORrole })
+                // trimmed, and blank optional fields sent as null
+                body: JSON.stringify(validator.buildPayload(form))
             });
 
             const data = await response.json();
@@ -59,7 +71,7 @@ function Registration(){
         <div className="tc-dark auth-page">
             <title>TC Pipeline | Create Account</title>
             <div className="auth-card wide">
-                <div className="auth-brand">TC<span>Pipeline</span></div>
+                <div className="auth-brand"><img src={logoSrc} alt="TC-Pipe" className="auth-logo" /></div>
                 <h1>Create your account</h1>
                 <p className="auth-sub">Track every deal from contract to close.</p>
 

@@ -6,7 +6,7 @@ node_modules/
 .env.local
 
 # Build output
-dist/
+# dist/
 build/
 
 # Logs
@@ -14,4 +14,7 @@ build/
 
 # OS files
 .DS_Store
-Thumbs.db.elasticbeanstalk/
+Thumbs.db
+
+# Elastic Beanstalk deploy bundles (they include Backend/.env, so never commit them)
+**/.elasticbeanstalk/app_versions/

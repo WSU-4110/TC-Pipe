@@ -1,5 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import { loadData } from '../scripts/app.js';
+import logoSrc from '../../src/assets/logo.png';
 
 // =====================================================================
 // TOP NAV: shared by every page that uses the dark theme (.tc-dark).
@@ -22,7 +23,9 @@ function TopNav() {
 
     return (
         <nav className="top-nav">
-            <div className="nav-brand" onClick={() => navigate('/dashboard')}>TC<span>Pipeline</span></div>
+            <div className="nav-brand" onClick={() => navigate('/dashboard')}>
+                <img src={logoSrc} alt="TC-Pipe" className="nav-logo" />
+            </div>
             {/* NavLink adds class="active" automatically on the current page */}
             <div className="nav-links">
                 <NavLink to="/dashboard">Dashboard</NavLink>

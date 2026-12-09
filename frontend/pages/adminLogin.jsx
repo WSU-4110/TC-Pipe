@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import "./styleSheets/theme.css"
 import "./styleSheets/loginStyle.css"
-import logoSrc from '../src/assets/logo.png'
 
-function Login() {
+// Admin sign-in. Uses its own backend route (/admin/login) and its own
+// localStorage key (adminToken) so it never mixes with a normal user's session.
+function AdminLogin() {
     const navigate = useNavigate();
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
@@ -14,14 +15,13 @@ function Login() {
 
     const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
-    async function onLoginSubmit(event) {
-        event.preventDefault(); // Prevent the default form submission behavior
+    async function onAdminLoginSubmit(event) {
+        event.preventDefault();
         setMessage('');
         setLoading(true);
 
         try {
-            // send the username/password to the backend; it checks them against the database
-            const response = await fetch(`${API_URL}/login`, {
+            const response = await fetch(`${API_URL}/admin/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ username, password }),
@@ -29,12 +29,11 @@ function Login() {
             const data = await response.json();
 
             if (response.ok && data.token) {
-                // save the JWT so other pages (dashboard, etc.) can prove who we are
-                localStorage.setItem('token', data.token);
-                setMessage("Login successful! Welcome back.");
+                localStorage.setItem('adminToken', data.token);
+                setMessage("Signed in as admin.");
                 setMessageClass("success");
-                setTimeout(() => navigate('/dashboard'), 800);
-                return; // keep the button disabled while we redirect
+                setTimeout(() => navigate('/admin'), 600);
+                return;
             }
             setMessage(data.error || "Invalid username or password.");
             setMessageClass("error");
@@ -47,18 +46,18 @@ function Login() {
 
     return (
         <div className="tc-dark auth-page">
-            <title>TC Pipeline | Log In</title>
+            <title>TC Pipeline | Admin Log In</title>
             <div className="auth-card">
-                <div className="auth-brand"><img src={logoSrc} alt="TC-Pipe" className="auth-logo" /></div>
-                <h1>Welcome back</h1>
-                <p className="auth-sub">Sign in to see your pipeline.</p>
+                <div className="auth-brand">TC<span>Pipeline</span></div>
+                <h1>Admin sign in</h1>
+                <p className="auth-sub">Restricted area. Admin accounts only.</p>
 
-                <form id="loginForm" onSubmit={onLoginSubmit}>
+                <form id="adminLoginForm" onSubmit={onAdminLoginSubmit}>
                     <div className="input-group">
-                        <label htmlFor="username" className="required">Username</label>
+                        <label htmlFor="adminUsername" className="required">Username</label>
                         <input
                             type="text"
-                            id="username"
+                            id="adminUsername"
                             autoComplete="username"
                             value={username}
                             onChange={(e) => setUsername(e.target.value)}
@@ -66,10 +65,10 @@ function Login() {
                         />
                     </div>
                     <div className="input-group">
-                        <label htmlFor="password" className="required">Password</label>
+                        <label htmlFor="adminPassword" className="required">Password</label>
                         <input
                             type="password"
-                            id="password"
+                            id="adminPassword"
                             autoComplete="current-password"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
@@ -77,18 +76,18 @@ function Login() {
                         />
                     </div>
                     <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
-                        {loading ? 'Signing in…' : 'Sign In'}
+                        {loading ? 'Signing in…' : 'Sign In as Admin'}
                     </button>
                 </form>
 
                 {message && <div className={'auth-message ' + messageClass} role="status">{message}</div>}
 
                 <p className="auth-switch">
-                    Don&rsquo;t have an account? <Link to="/register">Register here</Link>
+                    Not an admin? <Link to="/login">Go to the regular login</Link>
                 </p>
             </div>
         </div>
     );
 }
 
-export default Login
+export default AdminLogin
