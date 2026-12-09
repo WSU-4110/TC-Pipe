@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { Calendar, dateFnsLocalizer } from 'react-big-calendar';
 import { format, parse, startOfWeek, getDay } from 'date-fns';
 import { enUS } from 'date-fns/locale';
+import { deadlinesToEvents } from '../../src/assets/calendarEvents.js';
 
 // react-big-calendar ships with its own CSS for layout/positioning.
 // We import it here, then override the colors in calendar.css to match our dark theme.
@@ -37,55 +38,6 @@ const TYPE_COLORS = {
     'Next Action': '#f97316', // orange — your personal to-do
 };
 
-// ─── DATA TRANSFORM ────────────────────────────────────────────────────────
-// react-big-calendar expects events shaped like:
-//   { title: string, start: Date, end: Date, allDay?: boolean }
-//
-// Our `deadlines` array (computed by dashboardHelpers.compute()) looks like:
-//   { date: Date|string, type: string, days: number, done: boolean, deal: {...} }
-//
-// So we map one shape to the other. A few things to note:
-//   - We pass start === end because deadlines are single-day, not ranged events
-//   - allDay: true means RBC shows them in the all-day strip, not on the time grid
-//   - The 'T12:00:00' trick: if `date` is a bare string like '2024-01-15', calling
-//     new Date('2024-01-15') gives midnight UTC — which in US Eastern time is
-//     the previous day. Appending noon local time avoids that off-by-one shift.
-function deadlinesToEvents(deadlines, deals) {
-    const events = deadlines.map(d => {
-        const date = d.date instanceof Date
-            ? d.date
-            : new Date(String(d.date) + 'T12:00:00');
-        return {
-            title: `${d.type}: ${d.deal.address || d.deal.id}`,
-            start: date,
-            end: date,
-            allDay: true,
-            type: d.type,
-            deal: d.deal,
-            done: d.done,
-        };
-    });
-
-    // Add closing dates from deals (these aren't in the deadlines array)
-    deals.forEach(deal => {
-        if (deal.closeDate) {
-            const date = deal.closeDate instanceof Date
-                ? deal.closeDate
-                : new Date(String(deal.closeDate) + 'T12:00:00');
-            events.push({
-                title: `Closing: ${deal.address || deal.id}`,
-                start: date,
-                end: date,
-                allDay: true,
-                type: 'Closing',
-                deal,
-                done: false,
-            });
-        }
-    });
-
-    return events;
-}
 
 // ─── COMPONENT ─────────────────────────────────────────────────────────────
 export default function CalendarView({ deals, deadlines }) {
