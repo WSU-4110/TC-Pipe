@@ -3,6 +3,9 @@ import { Link, useNavigate } from 'react-router-dom'
 import "./styleSheets/theme.css"
 import "./styleSheets/loginStyle.css"
 import logoSrc from '../src/assets/logo.png'
+import { RegistrationValidator } from "./scripts/registrationValidator.js";
+
+const validator = new RegistrationValidator();
 
 function Registration(){
     // ======================== ATTRIBUTES ========================= //
