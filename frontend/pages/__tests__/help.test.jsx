@@ -18,6 +18,7 @@ import { MemoryRouter } from 'react-router-dom';
 import Help from '../help.jsx';
 
 // TopNav and Assistant call the backend and read login data; they are not part of Help.
+jest.mock('../scripts/bugReporter.js', () => ({ __esModule: true, submitUserReport: jest.fn(async (form) => ({ ok: true, reportID: 'BR-20261208-ABCDEF12', emailRequested: !!form.email })) }));
 jest.mock('../components/TopNav.jsx', () => ({ __esModule: true, default: () => <nav data-testid="topnav" /> }));
 jest.mock('../components/Assistant.jsx', () => ({ __esModule: true, default: () => <div data-testid="assistant" /> }));
 

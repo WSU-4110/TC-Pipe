@@ -7,7 +7,7 @@ import {
     compute,
     attentionItems,
     lastMonths
-} from '../Pages/scripts/dashboardHelpers.js';
+} from '../pages/scripts/dashboardHelpers.js';
 
 beforeEach(() => {
     jest.useFakeTimers();
